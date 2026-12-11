@@ -12,7 +12,6 @@ import {
   CalendarDays,
   ArrowRight,
   Trophy,
-  Sparkles,
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
 import api from "../api/api";
@@ -26,8 +25,6 @@ import {
   CACHE_TTL,
 } from "../utils/apiCache";
 
-const DEMO_PACKAGE_ID = "demo-aptitude-50q";
-
 const defaultState = {
   tests_completed: 0,
   tests_in_progress: 0,
@@ -38,7 +35,6 @@ const defaultState = {
   purchased_packages: [],
   top_careers: [],
   result_status: "not_submitted",
-  demo_test: null,
   student_profile_complete: false,
   // Prompt-9 Fix 3: descriptor for the "Continue Test" card. null when
   // the student has no in-progress test on the currently selected
@@ -166,7 +162,6 @@ export default function Dashboard() {
         purchased_packages: data.purchased_packages || [],
         top_careers: data.top_careers || [],
         result_status: data.result_status || "not_submitted",
-        demo_test: data.demo_test || null,
         student_profile_complete: Boolean(
           data.student_profile_complete ??
             data.user?.studentProfile?.isComplete
@@ -259,65 +254,6 @@ export default function Dashboard() {
     navigate("/profile/student", {
       state: { returnTo, pendingPackageId },
     });
-  };
-
-  const handleOpenDemo = async () => {
-    const demo = stats.demo_test;
-    if (!demo) return;
-
-    // If the demo is already submitted and approved, jump straight to the
-    // published report instead of starting a new attempt.
-    if (demo.publishedReportId) {
-      navigate(`/result/${demo.publishedReportId}`);
-      return;
-    }
-    if (demo.publicationStatus === "pending_approval") {
-      navigate("/test-completed");
-      return;
-    }
-
-    // Mandatory student-profile gate. The backend also enforces this in
-    // selectPackage; the client check just avoids a noisy round-trip.
-    if (!stats.student_profile_complete) {
-      redirectToStudentProfile(DEMO_PACKAGE_ID);
-      return;
-    }
-
-    setPackageError("");
-    setOpeningPackageId(DEMO_PACKAGE_ID);
-
-    try {
-      await api.patch("/v1/user/package/select", {
-        packageId: DEMO_PACKAGE_ID,
-        resetProgress: false,
-      });
-      setStats((prev) => ({
-        ...prev,
-        selected_package_id: DEMO_PACKAGE_ID,
-        user: prev.user
-          ? { ...prev.user, selectedPackageId: DEMO_PACKAGE_ID }
-          : prev.user,
-      }));
-      if (user) {
-        updateUser({ ...user, selectedPackageId: DEMO_PACKAGE_ID });
-      }
-      openAssessmentPath("/pretest");
-    } catch (err) {
-      // If the server returns PROFILE_INCOMPLETE (e.g., stale local
-      // student_profile_complete flag), redirect to the form rather than
-      // showing a generic error.
-      if (err?.response?.data?.error === "PROFILE_INCOMPLETE") {
-        redirectToStudentProfile(DEMO_PACKAGE_ID);
-        return;
-      }
-      setPackageError(
-        err?.response?.data?.msg ||
-          err?.message ||
-          t("dashboardExtra.openDemoFailed")
-      );
-    } finally {
-      setOpeningPackageId("");
-    }
   };
 
   const handleOpenPackage = async (pkg) => {
@@ -504,78 +440,6 @@ export default function Dashboard() {
                 className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#157A7A] px-6 py-3 text-sm font-semibold text-white shadow-[0_14px_28px_rgba(24,139,139,0.22)] hover:bg-[#147070]"
               >
                 {t("dashboardExtra.resumeTest")}
-                <ArrowRight className="h-4 w-4" />
-              </button>
-            </div>
-          </section>
-        ) : null}
-
-        {/*
-          Demo Test card visibility rule:
-          - Show when the user has no purchased packages yet — the demo
-            is the primary CTA for evaluating the platform.
-          - Hide entirely once any package is purchased (even if the
-            demo hasn't been attempted) — the user's main CTA from then
-            on is their actual purchased test, not the demo.
-          Excludes the auto-bundled "dummy-test" / free demo entries
-          themselves from the purchase check so they don't suppress
-          the demo card just because they're listed.
-        */}
-        {stats.demo_test &&
-        !(stats.purchased_packages || []).some(
-          (pkg) =>
-            pkg.id !== "demo-aptitude-50q" &&
-            pkg.id !== "dummy-test" &&
-            (pkg.purchaseState === "purchased" ||
-              pkg.amount > 0 ||
-              pkg.status === "purchased")
-        ) ? (
-          <section className="mt-8 overflow-hidden rounded-[26px] border border-[#F5D9A6] bg-[linear-gradient(135deg,#FFF6E0_0%,#FFFFFF_55%,#F6FDFC_100%)] p-6 shadow-[0_18px_36px_rgba(245,159,10,0.12)] sm:p-7">
-            <div className="flex flex-col gap-5 md:flex-row md:items-center md:justify-between">
-              <div className="max-w-2xl">
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-9 w-9 items-center justify-center rounded-2xl bg-[#FFF1D3] text-[#B86D00]">
-                    <Sparkles className="h-4 w-4" />
-                  </span>
-                  <span className="rounded-full bg-[#FFF1D3] px-3 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-[#B86D00]">
-                    {t("dashboardExtra.freeClientDemo")}
-                  </span>
-                </div>
-                <h2 className="mt-4 text-2xl font-bold text-[#0F1729] sm:text-3xl">
-                  {t("dashboardExtra.tryDemoTestHeading", {
-                    count: stats.demo_test.totalQuestions || 50,
-                  })}
-                </h2>
-                <p className="mt-2 text-sm leading-7 text-[#65758B] sm:text-base sm:leading-8">
-                  {t("dashboardExtra.tryDemoTestBody", {
-                    minutes: stats.demo_test.totalDurationMinutes || 25,
-                  })}
-                </p>
-                {stats.demo_test.attempted ? (
-                  <p className="mt-3 inline-flex items-center gap-2 rounded-full bg-white/80 px-3 py-1.5 text-xs font-semibold text-[#157A7A]">
-                    <CheckCircle2 className="h-4 w-4" />
-                    {stats.demo_test.publicationStatus === "approved"
-                      ? t("dashboardExtra.demoStatusApproved")
-                      : stats.demo_test.publicationStatus === "pending_approval"
-                        ? t("dashboardExtra.demoStatusPending")
-                        : t("dashboardExtra.demoStatusOnFile")}
-                  </p>
-                ) : null}
-              </div>
-
-              <button
-                type="button"
-                onClick={handleOpenDemo}
-                disabled={openingPackageId === DEMO_PACKAGE_ID}
-                className="inline-flex shrink-0 items-center justify-center gap-2 rounded-2xl bg-[#F59F0A] px-6 py-3 text-sm font-semibold text-[#0F1729] shadow-[0_14px_28px_rgba(245,159,10,0.25)] hover:bg-[#E89206] disabled:cursor-not-allowed disabled:opacity-70"
-              >
-                {openingPackageId === DEMO_PACKAGE_ID
-                  ? t("dashboardExtra.opening")
-                  : stats.demo_test.publishedReportId
-                    ? t("dashboardExtra.viewDemoResult")
-                    : stats.demo_test.publicationStatus === "pending_approval"
-                      ? t("dashboardExtra.viewSubmissionStatus")
-                      : t("dashboardExtra.tryDemoButton")}
                 <ArrowRight className="h-4 w-4" />
               </button>
             </div>

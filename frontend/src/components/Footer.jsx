@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Mail, MapPin, Phone } from "lucide-react";
-import jumpstartIcon from "../assets/jumpstart-icon.png";
+import jumpstrideLogoWhite from "../assets/jumpstride-logo-white.webp";
 import {
   fallbackSupportPages,
   supportPageDefinitions,
@@ -99,20 +99,17 @@ export default function Footer() {
     <footer className="bg-[#060708] text-white">
       <div className="mx-auto grid max-w-7xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[1.15fr_0.85fr_0.85fr_1fr] lg:px-8">
         <div>
-          <div className="flex items-center gap-3">
-            {/* Icon mark + white wordmark: the full logo's wordmark is dark
-                charcoal and would vanish on this near-black footer. */}
-            <img
-              src={jumpstartIcon}
-              alt={company.brandName}
-              width="187"
-              height="187"
-              loading="lazy"
-              decoding="async"
-              className="h-10 w-10 shrink-0"
-            />
-            <h3 className="text-2xl font-bold">{company.brandName}</h3>
-          </div>
+          {/* White lockup from the brand kit: the colour logo's wordmark is
+              dark charcoal and would vanish on this near-black footer. */}
+          <img
+            src={jumpstrideLogoWhite}
+            alt={company.brandName}
+            width="480"
+            height="296"
+            loading="lazy"
+            decoding="async"
+            className="h-24 w-auto"
+          />
           <p className="mt-4 max-w-xs text-sm leading-6 text-white/70">
             {t("footer.tagline")}
           </p>
