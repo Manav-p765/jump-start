@@ -311,7 +311,7 @@ export const renderReceiptPdf = (payment, { fallbackCustomer = {} } = {}) =>
               },
             ]
           : []),
-        ...(b.gstNumber ? [{ text: `GSTIN: ${b.gstNumber}`, color: C.muted }] : []),
+        ...(company.showCustomerGstin && b.gstNumber ? [{ text: `GSTIN: ${b.gstNumber}`, color: C.muted }] : []),
       ];
 
       const fromBottom = lines(doc, fromLines, X0, blockTop, colW);

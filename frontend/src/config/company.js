@@ -36,6 +36,11 @@ export const company = {
   // E.164 for tel: links; `phoneDisplay` is the human-readable form.
   phone: "+919409081798",
   phoneDisplay: "+91 94090 81798",
+
+  // Show the optional "GST Number" field on the checkout billing form.
+  // Off since 2026-12-16 while the company's GST registration is sorted
+  // out; backend/config/company.js has the matching receipt flags.
+  collectCustomerGstin: false,
 };
 
 // "Opp. Hotel Natraj, MG Road, Porbandar - 360575, Gujarat"

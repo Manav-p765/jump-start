@@ -680,22 +680,24 @@ const Payment = () => {
                   </div>
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="billing-gstNumber"
-                    className="block text-sm font-medium text-[#0F1729] mb-2"
-                  >
-                    GST Number (Optional)
-                  </label>
-                  <input
-                    id="billing-gstNumber"
-                    value={billing.gstNumber}
-                    onChange={handleBillingChange("gstNumber")}
-                    onBlur={handleBillingBlur("gstNumber")}
-                    className={billingInputClass("gstNumber")}
-                    placeholder="22AAAA0000A1Z5"
-                  />
-                </div>
+                {company.collectCustomerGstin ? (
+                  <div>
+                    <label
+                      htmlFor="billing-gstNumber"
+                      className="block text-sm font-medium text-[#0F1729] mb-2"
+                    >
+                      GST Number (Optional)
+                    </label>
+                    <input
+                      id="billing-gstNumber"
+                      value={billing.gstNumber}
+                      onChange={handleBillingChange("gstNumber")}
+                      onBlur={handleBillingBlur("gstNumber")}
+                      className={billingInputClass("gstNumber")}
+                      placeholder="22AAAA0000A1Z5"
+                    />
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
