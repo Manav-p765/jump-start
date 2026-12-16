@@ -36,7 +36,13 @@ export const company = {
 
   // Whether the receipt itemises "Taxable value" and "GST 18% (included)"
   // above the total. When false the receipt shows the total only.
-  showGstBreakdown: true,
+  // Off since 2026-12-16 while the company's GST registration is sorted out.
+  showGstBreakdown: false,
+
+  // Whether the customer's optional GST number is printed under "Billed to".
+  // Off with showGstBreakdown; frontend/src/config/company.js has the
+  // matching flag that hides the GST Number field at checkout.
+  showCustomerGstin: false,
 };
 
 // "Opp. Hotel Natraj, MG Road, Porbandar - 360575, Gujarat"
