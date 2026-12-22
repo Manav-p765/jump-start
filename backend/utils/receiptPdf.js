@@ -382,7 +382,13 @@ export const renderReceiptPdf = (payment, { fallbackCustomer = {} } = {}) =>
         .font("Regular")
         .fontSize(8.5)
         .fillColor(C.muted)
-        .text("Inclusive of all taxes (GST included).", X0 + 12, y, {
+        .text(
+          company.showGstBreakdown
+            ? "Inclusive of all taxes (GST included)."
+            : "Inclusive of all taxes.",
+          X0 + 12,
+          y,
+          {
           lineBreak: false,
         });
 
