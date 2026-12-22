@@ -730,14 +730,18 @@ const Payment = () => {
 
               {/* GST is already INCLUDED in the amount payable. These two
                   rows decompose `total`; they are never added on top. */}
-              <div className="pt-3 border-t border-[#EEF2F5] flex justify-between text-slate-500">
-                <span className="text-[#65758B]">Taxable value</span>
-                <span>{formatPaise(basePaise)}</span>
-              </div>
-              <div className="flex justify-between text-slate-500">
-                <span className="text-[#65758B]">GST (18%, included)</span>
-                <span>{formatPaise(gstPaise)}</span>
-              </div>
+              {company.showGstBreakdown ? (
+                <>
+                  <div className="pt-3 border-t border-[#EEF2F5] flex justify-between text-slate-500">
+                    <span className="text-[#65758B]">Taxable value</span>
+                    <span>{formatPaise(basePaise)}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span className="text-[#65758B]">GST (18%, included)</span>
+                    <span>{formatPaise(gstPaise)}</span>
+                  </div>
+                </>
+              ) : null}
             </div>
 
             <div className="mt-4 pt-4 border-t border-[#E1E7EF]">
@@ -817,7 +821,9 @@ const Payment = () => {
               <span className="text-2xl font-bold text-[#157A7A]">{formatPaise(totalPaise)}</span>
             </div>
             <p className="text-[11px] text-[#65758B] mb-6 font-inter">
-              Inclusive of all taxes (GST included)
+              {company.showGstBreakdown
+                ? "Inclusive of all taxes (GST included)"
+                : "Inclusive of all taxes"}
             </p>
 
             <label className="grid auto-cols-auto grid-flow-col items-start gap-3 text-sm mb-6 cursor-pointer select-none">

@@ -41,6 +41,12 @@ export const company = {
   // Off since 2026-12-16 while the company's GST registration is sorted
   // out; backend/config/company.js has the matching receipt flags.
   collectCustomerGstin: false,
+
+  // Show the "Taxable value" / "GST (18%, included)" rows and the
+  // "(GST included)" wording on checkout, confirmation and counselling
+  // pages. Off since 2026-12-22 for the same reason; mirrors
+  // showGstBreakdown in backend/config/company.js.
+  showGstBreakdown: false,
 };
 
 // "Opp. Hotel Natraj, MG Road, Porbandar - 360575, Gujarat"

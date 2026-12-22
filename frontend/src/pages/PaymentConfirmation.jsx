@@ -326,14 +326,18 @@ export default function PaymentConfirmation() {
                   </span>
                 </div>
               ) : null}
-              <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#EEF2F5]">
-                <span className="text-[#65758B]">Taxable value</span>
-                <span className="text-[#65758B]">{fmt(subtotal)}</span>
-              </div>
-              <div className="flex items-center justify-between gap-4">
-                <span className="text-[#65758B]">GST (18%, included)</span>
-                <span className="text-[#65758B]">{fmt(gstAmount)}</span>
-              </div>
+              {company.showGstBreakdown ? (
+                <>
+                  <div className="flex items-center justify-between gap-4 pt-3 border-t border-[#EEF2F5]">
+                    <span className="text-[#65758B]">Taxable value</span>
+                    <span className="text-[#65758B]">{fmt(subtotal)}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-4">
+                    <span className="text-[#65758B]">GST (18%, included)</span>
+                    <span className="text-[#65758B]">{fmt(gstAmount)}</span>
+                  </div>
+                </>
+              ) : null}
             </div>
 
             <div className="my-5 border-t border-[#E1E7EF]" />
@@ -345,7 +349,9 @@ export default function PaymentConfirmation() {
               </span>
             </div>
             <p className="mt-1 text-[11px] text-[#65758B]">
-              Inclusive of all taxes (GST included)
+              {company.showGstBreakdown
+                ? "Inclusive of all taxes (GST included)"
+                : "Inclusive of all taxes"}
             </p>
 
             {receiptPaymentId ? (

@@ -475,6 +475,7 @@
     "gst": "GST (18%, included)",
     "total": "Total",
     "inclTaxes": "Inclusive of all taxes (GST included)",
+    "inclTaxesNoGst": "Inclusive of all taxes",
     "confirmAndPay": "Confirm & Pay",
     "cancellationNotice": "You can reschedule or cancel up to 24 hours before the session"
   },
