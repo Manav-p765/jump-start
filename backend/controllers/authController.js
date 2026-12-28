@@ -232,7 +232,13 @@ export const socialLogin = async (req, res) => {
       }
 
       const linked = user.googleId === googleId;
-      if (!linked && !user.emailVerifiedAt && (user.password || user.googleId)) {
+      // Already linked accounts are checked too: older versions linked Google
+      // without clearing a password set by someone else.
+      if (
+        user.email === email &&
+        !user.emailVerifiedAt &&
+        (user.password || (user.googleId && !linked))
+      ) {
         // Whoever created this account never proved they own the address;
         // the person signing in now has. Drop the old credentials and
         // sessions so the first one cannot keep access.

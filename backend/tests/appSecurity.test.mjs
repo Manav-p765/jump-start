@@ -571,3 +571,19 @@ test("admin settings cannot lose questions, translations or the price", { skip }
   const after = (await load()).sections[0].questions;
   assert.deepEqual(after.map((q) => q.text_gu), ["GU1", ""]);
 });
+
+test("an account linked to Google before the fix loses its unproven password once", { skip }, async () => {
+  const s = await signup();
+  await User.updateOne({ _id: s.id }, { $set: { googleId: "g-old" } });
+  await new Promise((r) => setTimeout(r, 1100));
+  const google = () => googleLogin({ sub: "g-old", email: s.email });
+  const first = await google();
+  assert.equal(first.status, 200);
+  assert.equal(String(first.body.data.user.id), String(s.id));
+  assert.equal((await login(s.email, "secret123")).status, 401);
+  assert.equal((await call("GET", "/user/profile", { token: s.token })).status, 401);
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal((await google()).status, 200);
+  const token = first.body.data.auth_token;
+  assert.equal((await call("GET", "/user/profile", { token })).status, 200);
+});
