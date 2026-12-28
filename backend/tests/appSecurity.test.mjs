@@ -533,3 +533,41 @@ test("admin bookings: paid rows only, unresolved ones first", { skip }, async ()
   const dash = await call("GET", "/admin/dashboard", { token: admin.token });
   assert.equal(dash.status, 200);
 });
+
+test("admin settings cannot lose questions, translations or the price", { skip }, async () => {
+  const admin = await signup();
+  await User.updateOne({ _id: admin.id }, { $set: { role: "admin" } });
+  const token = admin.token;
+  const { default: AssessmentConfig, PRIMARY_PACKAGE_ID } = await import("../models/AssessmentConfig.js");
+  const load = async () =>
+    (await AssessmentConfig.findOne().lean()).packages.find((p) => p.id === PRIMARY_PACKAGE_ID);
+  const path = `/admin/packages/${PRIMARY_PACKAGE_ID}`;
+  const first = await load();
+
+  for (const amount of [0, "", -5, "abc"]) {
+    assert.equal((await call("PUT", path, { token, body: { amount } })).status, 400, String(amount));
+  }
+  assert.equal((await call("PUT", path, { token, body: { amount: first.amount } })).status, 200);
+
+  const meta = first.sections.map(({ questions, ...rest }) => rest);
+  assert.equal((await call("PUT", `${path}/sections`, { token, body: { sections: meta.slice(1) } })).status, 409);
+  assert.equal((await call("PUT", `${path}/sections`, { token, body: { sections: meta } })).status, 200);
+  assert.equal((await load()).sections[0].questions.length, first.sections[0].questions.length);
+
+  const [q1, q2] = first.sections[0].questions;
+  await call("PUT", `/admin/questions/${q1.questionId}/translate`, { token, body: { language: "gu", text: "GU1" } });
+  await call("PUT", `/admin/questions/${q2.questionId}/translate`, { token, body: { language: "gu", text: "GU2" } });
+  const csv = `id,question\n${q1.questionId},"${q1.text.replace(/"/g, '""')}"\n${q2.questionId},Changed`;
+  const faked = globalThis.fetch;
+  globalThis.fetch = async () => new Response(csv);
+  try {
+    const sync = await call("POST", `${path}/sections/${first.sections[0].sectionId}/sync-google-sheet`, {
+      token, body: { csvUrl: "https://docs.google.com/x" },
+    });
+    assert.equal(sync.status, 200, JSON.stringify(sync.body));
+  } finally {
+    globalThis.fetch = faked;
+  }
+  const after = (await load()).sections[0].questions;
+  assert.deepEqual(after.map((q) => q.text_gu), ["GU1", ""]);
+});
