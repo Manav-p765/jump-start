@@ -2,6 +2,7 @@ import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
+import { isReservedAdminEmail } from "../utils/adminBootstrap.js";
 import {
   sendPasswordResetEmail,
   sendWelcomeEmail,
@@ -61,7 +62,7 @@ export const register = async (req, res) => {
     }
 
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
+    if (existing || isReservedAdminEmail(email)) {
       return res.status(400).json({
         success: false,
         message: "User with this email already exists",
@@ -230,11 +231,21 @@ export const socialLogin = async (req, res) => {
         });
       }
 
+      const linked = user.googleId === googleId;
+      if (!linked && !user.emailVerifiedAt && (user.password || user.googleId)) {
+        // Whoever created this account never proved they own the address;
+        // the person signing in now has. Drop the old credentials and
+        // sessions so the first one cannot keep access.
+        user.password = null;
+        user.googleId = null;
+        user.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+      }
       if (!user.googleId) {
         user.googleId = googleId;
         user.avatar = avatar;
         if (!user.name) user.name = name;
       }
+      if (user.email === email) user.emailVerifiedAt ||= new Date();
     } else {
       user = await User.create({
         name,
@@ -242,6 +253,7 @@ export const socialLogin = async (req, res) => {
         googleId,
         avatar,
         password: null,
+        emailVerifiedAt: new Date(),
       });
 
       // First Google sign-in is this user's signup.
@@ -336,7 +348,7 @@ export const resetPassword = async (req, res) => {
             isSuspended: { $ne: true },
           },
           { $unset: { passwordResetHash: 1, passwordResetExpiresAt: 1 } },
-          { new: true }
+          { returnDocument: "after" }
         )
       : null;
     if (!user) {
@@ -346,6 +358,12 @@ export const resetPassword = async (req, res) => {
       });
     }
 
+    // First proof of ownership: a Google login attached earlier may belong to
+    // someone else. The owner's own is linked again when they next use it.
+    if (!user.emailVerifiedAt) {
+      user.googleId = null;
+      user.emailVerifiedAt = new Date();
+    }
     user.password = password; // the save hook also ends every older session
     user.lastLoginAt = new Date();
     await user.save();

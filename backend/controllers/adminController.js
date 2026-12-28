@@ -670,10 +670,44 @@ const getUserByReportId = async ({
   return { user, isLegacyFallback: true };
 };
 
-const buildAdminNotifications = (users, cfg, limit = 12) => {
+// "needs_action": paid, but another student got the slot first, and nobody
+// has refunded it yet. Someone has to rebook or refund by hand.
+const bookingState = (b, now = Date.now()) => {
+  if (b.status === "cancelled") return "cancelled";
+  if (b.status === "booked") {
+    return toTimestamp(b.slotStart) > now ? "upcoming" : "past";
+  }
+  return "needs_action";
+};
+
+// Paid bookings only: an unpaid hold just lapses.
+const PAID_BOOKINGS = {
+  $or: [{ status: "booked" }, { razorpayPaymentId: { $type: "string" } }],
+};
+
+const buildAdminNotifications = (users, cfg, bookings = [], limit = 12) => {
   const packageMap = getConfigLookup(cfg);
 
+  const nameById = new Map(users.map((user) => [String(user._id), user.name]));
+
   const notifications = [
+    ...bookings
+      .filter((b) => b.conflictedAt || b.status === "booked")
+      .map((b) => {
+        const name = nameById.get(String(b.userId)) || "A student";
+        const slot = `${b.slotDate} ${b.slotLabel}`;
+        const needsAction = bookingState(b) === "needs_action";
+        return createAdminNotification({
+          id: `booking-${needsAction ? "conflict" : "booked"}-${String(b._id)}`,
+          type: "payment",
+          title: needsAction ? "Booking Needs Action" : "Counselling Booked",
+          message: needsAction
+            ? `${name} paid for ${slot}, but the slot was taken. Rebook or refund.`
+            : `${name} booked counselling on ${slot}.`,
+          eventAt: needsAction ? b.conflictedAt : b.reservedAt,
+          link: "/admin/bookings",
+        });
+      }),
     ...users.map((user) =>
       createAdminNotification({
         id: `registration-${String(user._id)}`,
@@ -781,30 +815,30 @@ export const getAdminDashboard = async (req, res) => {
     }
 
     const recentActivities = [
-      ...payments.slice(0, 5).map((p, idx) => ({
+      ...payments.map((p, idx) => ({
         id: `pay-${idx}`,
-        time: shortAgo(p.date),
+        at: toTimestamp(p.date),
         user: p.name,
         action: `Payment received (${p.package})`,
-        status: "Completed",
       })),
-      ...users
-        .filter((u) => Number(u.testsCompleted || 0) > 0)
-        .slice(0, 5)
-        .map((u, idx) => ({
-          id: `test-${idx}`,
-          time: shortAgo(u.updatedAt),
-          user: u.name || "Unknown",
-          action: "Completed test",
-          status: "Completed",
-        })),
+      ...users.flatMap((u) =>
+        getStoredAssessmentReports(u, packageMap)
+          .filter((report) => report.publication.submittedAt)
+          .map((report) => ({
+            id: `test-${String(report._id)}`,
+            at: toTimestamp(report.publication.submittedAt),
+            user: u.name || "Unknown",
+            action: "Completed test",
+          }))
+      ),
     ]
-      .sort((a, b) => {
-        const av = String(a.time).includes("s") ? 1 : String(a.time).includes("m") ? 2 : 3;
-        const bv = String(b.time).includes("s") ? 1 : String(b.time).includes("m") ? 2 : 3;
-        return av - bv;
-      })
-      .slice(0, 8);
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 8)
+      .map(({ at, ...row }) => ({
+        ...row,
+        time: at ? shortAgo(at) : "-",
+        status: "Completed",
+      }));
 
     return res.status(200).json({
       success: true,
@@ -825,22 +859,61 @@ export const getAdminDashboard = async (req, res) => {
   }
 };
 
+// GET /api/v1/admin/bookings
+export const getAdminBookings = async (req, res) => {
+  try {
+    const bookings = await Booking.find(PAID_BOOKINGS)
+      .sort({ slotStart: -1 })
+      .populate("userId", "name email mobile jumpstartId")
+      .lean();
+
+    const rows = bookings.map((b) => {
+      const refunded = refundedPaise(b);
+      return {
+        id: String(b._id),
+        // Null once the account is deleted; the booking is kept.
+        name: b.userId?.name || "Deleted account",
+        email: b.userId?.email || "",
+        phone: b.userId?.mobile || "",
+        jumpstartId: b.userId?.jumpstartId || "",
+        slotStart: b.slotStart,
+        slotDate: b.slotDate,
+        slotLabel: b.slotLabel,
+        durationMinutes: b.durationMinutes,
+        sessionType: b.sessionType || "video",
+        amountLabel: fmtCurrency(Number(b.amount || 0) / 100),
+        refundedLabel: refunded > 0 ? fmtCurrency(refunded / 100) : "",
+        paymentId: b.razorpayPaymentId || "",
+        state: bookingState(b),
+      };
+    });
+    // Rows someone must act on first, then newest session first.
+    rows.sort(
+      (a, b) => (b.state === "needs_action") - (a.state === "needs_action")
+    );
+    return res.status(200).json({ success: true, data: { rows } });
+  } catch (err) {
+    return res.status(500).json({ success: false, msg: err.message || "Failed to load bookings" });
+  }
+};
+
 // GET /api/v1/admin/notifications
 export const getAdminNotifications = async (req, res) => {
   try {
-    const [users, cfg] = await Promise.all([
+    const [users, cfg, bookings] = await Promise.all([
       User.find({ role: { $ne: "admin" } })
         .select(
           "name email createdAt updatedAt purchasedPackages purchaseHistory selectedPackageId resultProfile resultPublication assessmentReports"
         )
         .lean(),
       AssessmentConfig.getOrCreateDefault(),
+      Booking.find(PAID_BOOKINGS).sort({ updatedAt: -1 }).limit(12).lean(),
     ]);
 
     return res.status(200).json({
       success: true,
       data: {
-        items: buildAdminNotifications(users, cfg),
+        items: buildAdminNotifications(users, cfg, bookings),
       },
     });
   } catch (err) {
@@ -927,7 +1000,7 @@ export const patchAdminUser = async (req, res) => {
     if (mobile !== undefined) update.mobile = String(mobile).trim();
     if (subscription !== undefined) update.subscription = subscription;
     if (status !== undefined) update.isSuspended = String(status) === "Suspended";
-    const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: "admin" } }, { $set: update }, { new: true, runValidators: true })
+    const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: "admin" } }, { $set: update }, { returnDocument: "after", runValidators: true })
       .select(
         "name email mobile testsCompleted subscription lastLoginAt isSuspended selectedPackageId jumpstartId"
       )
@@ -958,6 +1031,9 @@ export const patchAdminUser = async (req, res) => {
 export const deleteAdminUser = async (req, res) => {
   try {
     const { userId } = req.params;
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ success: false, msg: "User not found" });
+    }
     const user = await User.findOneAndDelete({ _id: userId, role: { $ne: "admin" } }).lean();
     if (!user) return res.status(404).json({ success: false, msg: "User not found" });
     return res.status(200).json({ success: true, data: { id: String(user._id) } });
@@ -2029,7 +2105,7 @@ export const toggleCoupon = async (req, res) => {
     const updated = await Coupon.findByIdAndUpdate(
       id,
       { isActive },
-      { new: true }
+      { returnDocument: "after" }
     );
     if (!updated) {
       return res.status(404).json({ success: false, msg: "Coupon not found" });

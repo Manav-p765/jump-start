@@ -23,6 +23,27 @@
 //  4. The write is one conditional updateOne, not user.save(), so two
 //     concurrent callers for the same payment cannot both grant (see below).
 import User from "../models/User.js";
+import { hasProgress, switchSelectedPackage } from "./progressService.js";
+
+// Preselect the new package, unless a test is under way: this can run from a
+// webhook while the student is answering, and testProgress belongs to the
+// selected package. Best effort - the student can always pick it themselves.
+const selectIfIdle = async (userId, packageId) => {
+  try {
+    const user = await User.findById(userId).select(
+      "jumpstartId selectedPackageId purchasedPackages testProgress testsInProgress savedProgress"
+    );
+    const busy =
+      user.purchasedPackages.includes(user.selectedPackageId) &&
+      user.selectedPackageId !== packageId &&
+      hasProgress(user.testProgress);
+    if (busy) return;
+    switchSelectedPackage(user, packageId);
+    await user.save();
+  } catch (err) {
+    console.warn("[entitlement] package not preselected:", err.message);
+  }
+};
 
 /**
  * @param {object}  args
@@ -103,16 +124,16 @@ export async function grantPackageEntitlement({
     {
       $push: { purchaseHistory: entry },
       $addToSet: { purchasedPackages: pkg.id },
-      $set: { selectedPackageId: pkg.id },
     }
   );
-  // NOTE: testsInProgress and testProgress are intentionally untouched.
 
   if (write.modifiedCount !== 1) {
     // The other caller won (or the user vanished — matchedCount 0 either
     // way). Nothing was written, so nothing else may be either.
     return { alreadyGranted: true, couponBurned: false };
   }
+
+  await selectIfIdle(user._id, pkg.id);
 
   // --- Coupon burn -------------------------------------------------------
   // Only the caller whose write landed burns the slot, so a payment

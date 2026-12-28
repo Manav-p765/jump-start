@@ -622,6 +622,7 @@
     "report": "This report is no longer available because its payment was refunded."
   },
   "adminPages": {
+    "umActionFailed": "Could not save the change. Please try again.",
     "dashboardTitle": "Admin Dashboard",
     "dashboardSubtitle": "Platform health and recent activity at a glance.",
     "submissionsTitle": "Test Submissions",
@@ -740,6 +741,28 @@
     "confirmDeleteUser": "Delete user {{name}}?",
     "translationsSubtitle": "Add Gujarati translations for question text and options. Empty entries fall back to English in the live test.",
     "assessmentSubtitle": "Manage the dummy test and the comprehensive 500-question assessment package."
+  },
+  "adminBookings": {
+    "heading": "Counselling Bookings",
+    "subtitle": "Paid sessions. All times are India time.",
+    "search": "Search by name, email, phone or payment ID",
+    "status": "Status",
+    "allStatuses": "All statuses",
+    "needsAction": "Needs action",
+    "upcoming": "Upcoming",
+    "past": "Past",
+    "cancelled": "Cancelled",
+    "needsActionNotice": "Paid without a slot: {{total}}. Another student got the time first. Contact the student to rebook, or refund the payment.",
+    "session": "Session",
+    "student": "Student",
+    "phone": "Phone",
+    "type": "Type",
+    "amount": "Amount",
+    "paymentId": "Payment ID",
+    "slot": "{{time}} · {{minutes}} min",
+    "refunded": "Refunded {{amount}}",
+    "empty": "No bookings found",
+    "loadFailed": "Could not load bookings. Please refresh the page."
   },
   "payments": {
     "heading": "Payments & Orders",

@@ -529,6 +529,12 @@ export const verifyPayment = async (req, res) => {
  * `req.body` is a Buffer — this route mounts ahead of the global
  * express.json() (server.js) so the raw bytes survive for HMAC validation.
  */
+const isTransientDbError = (err) =>
+  err?.name === "VersionError" ||
+  /^Mongo(ose)?(Network|ServerSelection|NotConnected|PoolCleared|WaitQueue)/.test(err?.name || "") ||
+  /buffering timed out/.test(err?.message || "") ||
+  err?.hasErrorLabel?.("RetryableWriteError") === true;
+
 export const handleWebhook = async (req, res) => {
   // --- 1. Signature, before anything else --------------------------------
   const signature = req.headers["x-razorpay-signature"];
@@ -596,9 +602,13 @@ export const handleWebhook = async (req, res) => {
         break;
     }
   } catch (err) {
-    // Deliberately still 200. A 500 makes Razorpay retry, and if the failure
-    // is deterministic (bad data) it retries forever. The log is the alarm.
     console.error("[webhook] handler error for", eventName, err);
+    // A database hiccup passes, and the student has paid: ask Razorpay to
+    // deliver again (every handler is safe to repeat). Anything else would
+    // fail the same way each time, so it stays a 200; the log is the alarm.
+    if (isTransientDbError(err)) {
+      return res.status(503).json({ success: false, msg: "Try again later" });
+    }
   }
 
   return res.status(200).json({ success: true, received: true });

@@ -454,6 +454,8 @@ export default function Livetest() {
 
   const buildProgressPayload = useCallback(
     (nextProgress, override = {}) => ({
+      // Lets the server refuse answers from a tab left on another package.
+      packageId,
       sectionId: override.sectionId ?? sectionId,
       questionIndex:
         override.questionIndex ?? Number(nextProgress.questionIndex || 0),
@@ -465,7 +467,7 @@ export default function Livetest() {
         nextProgress.timeRemainingSeconds ??
         (Number(latestTimeRef.current) || 0),
     }),
-    [sectionId]
+    [packageId, sectionId]
   );
 
   // The package was taken away mid-test (full refund): stop the test and go
@@ -483,10 +485,17 @@ export default function Livetest() {
   const persistProgress = useCallback(
     async (nextProgress, override = {}) => {
       setSaveState("saving");
-      await api.patch(
-        "/v1/user/test-progress",
-        buildProgressPayload(nextProgress, override)
-      );
+      try {
+        await api.patch(
+          "/v1/user/test-progress",
+          buildProgressPayload(nextProgress, override)
+        );
+      } catch (err) {
+        if (err?.response?.data?.error === "PACKAGE_CHANGED") {
+          setQuestionError(err.response.data.msg);
+        }
+        throw err;
+      }
       setSaveState("saved");
     },
     [buildProgressPayload]
@@ -586,6 +595,7 @@ export default function Livetest() {
 
       api
         .patch("/v1/user/test-progress", {
+          packageId,
           sectionId: nextSectionId,
           questionIndex: 0,
           answers: nextProgress.answers,
@@ -626,7 +636,7 @@ export default function Livetest() {
           setSaving(false);
         });
     },
-    [leaveIfAccessRevoked, navigate, nextSection, orderedSections, progress, saving, section, sectionId]
+    [leaveIfAccessRevoked, navigate, nextSection, orderedSections, packageId, progress, saving, section, sectionId]
   );
 
   useEffect(() => {

@@ -7,6 +7,7 @@ import {
   patchAdminUser,
   deleteAdminUser,
   getAdminPayments,
+  getAdminBookings,
   getAdminSubmissions,
   getAdminSubmissionDetail,
   getAdminResults,
@@ -35,6 +36,7 @@ router.get("/users", getAdminUsers);
 router.patch("/users/:userId", patchAdminUser);
 router.delete("/users/:userId", deleteAdminUser);
 router.get("/payments", getAdminPayments);
+router.get("/bookings", getAdminBookings);
 // PDF receipt for any captured payment (:id = Payment._id, from the row).
 router.get("/payments/:id/receipt", getAdminPaymentReceipt);
 router.get("/submissions", getAdminSubmissions);

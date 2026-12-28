@@ -545,6 +545,9 @@ const userSchema = new mongoose.Schema(
     password: { type: String, minlength: 6, default: null },
     // Sessions issued before this moment are rejected (middleware/auth.js).
     passwordChangedAt: { type: Date, default: null },
+    // Set once the person has proved they own `email` (Google sign-in or a
+    // reset link). Signup does not prove it.
+    emailVerifiedAt: { type: Date, default: null },
     // Forgot-password link: only the SHA-256 of the token is stored.
     passwordResetHash: { type: String, select: false },
     passwordResetExpiresAt: { type: Date, select: false },
@@ -645,6 +648,21 @@ const userSchema = new mongoose.Schema(
         default: [],
       },
     },
+
+    // Unfinished tests of the packages that are NOT selected right now.
+    // Written only by services/progressService.js.
+    savedProgress: {
+      type: [
+        new mongoose.Schema(
+          {
+            packageId: { type: String, required: true },
+            progress: { type: mongoose.Schema.Types.Mixed, required: true },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+    },
   },
   { timestamps: true }
 );
@@ -673,7 +691,7 @@ userSchema.index({ selectedPackageId: 1 });
 userSchema.index({ "assessmentReports.publication.status": 1 });
 userSchema.index({ "purchaseHistory.status": 1 });
 
-userSchema.pre("validate", function (next) {
+userSchema.pre("validate", function () {
   if (shouldSanitizePath(this, "resultProfile")) {
     this.resultProfile = cloneResultProfile(this.resultProfile);
   }
@@ -685,31 +703,27 @@ userSchema.pre("validate", function (next) {
   if (shouldSanitizePath(this, "testProgress")) {
     this.testProgress = sanitizeTestProgress(this.testProgress);
   }
-
-  next();
 });
 
 // Keep studentProfile.isComplete in sync with the required-field check on
 // every save. Centralising this avoids the gate going stale if a future
 // code path writes to studentProfile without setting isComplete explicitly.
-userSchema.pre("save", function (next) {
+userSchema.pre("save", function () {
   if (this.studentProfile) {
     this.studentProfile.isComplete = computeStudentProfileComplete(
       this.studentProfile
     );
   }
-  next();
 });
 
-userSchema.pre("save", async function (next) {
-  if (!this.isModified("password") || !this.password) return next();
+userSchema.pre("save", async function () {
+  if (!this.isModified("password") || !this.password) return;
   this.password = await bcrypt.hash(this.password, 12);
   // JWT iat is in whole seconds, so floor to match: a token signed right
   // after this save must stay valid.
   if (!this.isNew) {
     this.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
   }
-  next();
 });
 
 // Prompt-9 Fix 1: assign a human-readable Jumpstart ID on first save.
@@ -721,22 +735,17 @@ userSchema.pre("save", async function (next) {
 // assigning here used to re-issue a fresh ID on every such save (each test
 // autosave, admin approval, ...). For an existing document we therefore
 // ask the database, and only assign when the stored field is truly absent.
-userSchema.pre("save", async function (next) {
-  if (this.jumpstartId) return next();
+userSchema.pre("save", async function () {
+  if (this.jumpstartId) return;
   const Model = this.constructor;
-  try {
-    if (!this.isNew) {
-      const stored = await Model.findById(this._id)
-        .select("jumpstartId")
-        .lean();
-      if (stored?.jumpstartId) return next();
-    }
-
-    this.jumpstartId = await allocateJumpstartId(Model);
-    next();
-  } catch (err) {
-    next(err);
+  if (!this.isNew) {
+    const stored = await Model.findById(this._id)
+      .select("jumpstartId")
+      .lean();
+    if (stored?.jumpstartId) return;
   }
+
+  this.jumpstartId = await allocateJumpstartId(Model);
 });
 
 userSchema.methods.isStudentProfileComplete = function () {

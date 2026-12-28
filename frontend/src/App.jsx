@@ -42,6 +42,7 @@ const TestSubmissions = lazy(() => import("./pages/admin/TestSubmissions"));
 const PublishedResult = lazy(() => import("./pages/admin/PublishedResult"));
 const UserManagement = lazy(() => import("./pages/admin/UserManagement"));
 const Payments = lazy(() => import("./pages/admin/Payments"));
+const Bookings = lazy(() => import("./pages/admin/Bookings"));
 const Analytics = lazy(() => import("./pages/admin/Analytics"));
 const Settings = lazy(() => import("./pages/admin/Settings"));
 const ReviewSubmission = lazy(() => import("./pages/admin/ReviewSubmission"));
@@ -170,6 +171,10 @@ const router = createBrowserRouter([
       {
         path: "payments",
         element: withSuspense(<Payments />),
+      },
+      {
+        path: "bookings",
+        element: withSuspense(<Bookings />),
       },
       {
         path: "analytics",

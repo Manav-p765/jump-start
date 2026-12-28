@@ -16,6 +16,10 @@ const getAdminConfig = () => ({
   password: String(process.env.ADMIN_PASSWORD || "").trim() || DEFAULT_PASSWORD,
 });
 
+// Nobody may take the admin address through signup or a profile edit.
+export const isReservedAdminEmail = (email) =>
+  String(email || "").toLowerCase().trim() === getAdminConfig().email;
+
 export const ensureAdminAccount = async ({
   resetExistingPassword = false,
 } = {}) => {
@@ -50,7 +54,34 @@ export const ensureAdminAccount = async ({
     };
   }
 
+  // Someone may have signed up with this address before it became the admin
+  // address, so starting the server must never promote them. seedAdmin.mjs
+  // (resetExistingPassword) may: it is run by hand and replaces the password.
+  if (user.role !== "admin" && !resetExistingPassword) {
+    console.error(
+      "[admin] SECURITY: ADMIN_EMAIL belongs to a normal account; not " +
+        "promoting it. If it is yours, run scripts/seedAdmin.mjs."
+    );
+    return { created: false, skipped: true, email: admin.email };
+  }
+
   let shouldSave = false;
+
+  // An account created before ADMIN_PASSWORD was set still has the published
+  // default. Move it to the configured one; without one, say so loudly (not
+  // locking it, because the admin address may not receive reset emails).
+  if (!isLocalDatabase() && (await user.comparePassword(DEFAULT_PASSWORD))) {
+    if (admin.password !== DEFAULT_PASSWORD) {
+      user.password = admin.password;
+      shouldSave = true;
+      console.warn("[admin] default password replaced with ADMIN_PASSWORD");
+    } else {
+      console.error(
+        "[admin] SECURITY: the admin account still has the public default " +
+          "password. Set ADMIN_PASSWORD and restart."
+      );
+    }
+  }
 
   if (user.role !== "admin") {
     user.role = "admin";
@@ -70,6 +101,7 @@ export const ensureAdminAccount = async ({
   if (resetExistingPassword) {
     user.name = admin.name;
     user.password = admin.password;
+    user.googleId = null;
     shouldSave = true;
   }
 
