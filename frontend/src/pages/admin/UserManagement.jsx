@@ -82,23 +82,30 @@ const UserManagement = () => {
     [users, searchQuery, statusFilter, subscriptionFilter]
   );
 
+  // Shows a refused or failed change instead of ignoring it.
+  const run = async (request) => {
+    try {
+      await request;
+    } catch (err) {
+      window.alert(err?.response?.data?.msg || t("adminPages.umActionFailed"));
+    }
+    loadUsers();
+  };
+
   const onToggleStatus = async (u) => {
     const nextStatus = u.status === "Active" ? "Suspended" : "Active";
-    await api.patch(`/v1/admin/users/${u.id}`, { status: nextStatus });
-    loadUsers();
+    await run(api.patch(`/v1/admin/users/${u.id}`, { status: nextStatus }));
   };
 
   const onEdit = async (u) => {
     const name = window.prompt(t("adminPages.editNamePrompt"), u.name);
     if (!name) return;
-    await api.patch(`/v1/admin/users/${u.id}`, { name });
-    loadUsers();
+    await run(api.patch(`/v1/admin/users/${u.id}`, { name }));
   };
 
   const onDelete = async (u) => {
     if (!window.confirm(t("adminPages.confirmDeleteUser", { name: u.name }))) return;
-    await api.delete(`/v1/admin/users/${u.id}`);
-    loadUsers();
+    await run(api.delete(`/v1/admin/users/${u.id}`));
   };
 
   return (

@@ -4,7 +4,6 @@ import {
   init,
   getResults,
   getResultDetail,
-  updateResults,
   getTestProgress,
   patchTestProgress,
   postTestSubmit,
@@ -33,7 +32,6 @@ router.get("/payments", protect, getMyPayments);
 router.patch("/package/select", protect, selectPackage);
 router.get("/results", protect, getResults);
 router.get("/results/:reportId", protect, getResultDetail);
-router.patch("/results", protect, updateResults);
 router.get("/test-progress", protect, getTestProgress);
 router.patch("/test-progress", protect, patchTestProgress);
 router.post("/test-submit", protect, postTestSubmit);

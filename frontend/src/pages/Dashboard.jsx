@@ -137,9 +137,13 @@ export default function Dashboard() {
   const [showAdminAccessNotice, setShowAdminAccessNotice] = useState(
     Boolean(location.state?.adminAccessRequired)
   );
+  // Shown once after signup so a mistyped email is noticed right away.
+  const [showAccountReady, setShowAccountReady] = useState(
+    Boolean(location.state?.justSignedUp)
+  );
 
   useEffect(() => {
-    if (!location.state?.adminAccessRequired) return;
+    if (!location.state?.adminAccessRequired && !location.state?.justSignedUp) return;
 
     navigate(location.pathname, { replace: true, state: null });
   }, [location.pathname, location.state, navigate]);
@@ -338,6 +342,24 @@ export default function Dashboard() {
               type="button"
               onClick={() => setShowAdminAccessNotice(false)}
               className="shrink-0 rounded-full border border-[#E8C16A] px-3 py-1 text-xs font-semibold text-[#8C5A00] hover:bg-white"
+            >
+              {t("dashboardExtra.dismiss")}
+            </button>
+          </div>
+        ) : null}
+
+        {showAccountReady && user?.email ? (
+          <div
+            role="status"
+            className="mb-6 flex items-start justify-between gap-4 rounded-[24px] border border-[#D9E5EC] bg-[#E8F9F8] px-5 py-4"
+          >
+            <p className="min-w-0 break-words text-sm leading-6 text-[#0F1729]">
+              {t("auth.accountReady", { email: user.email })}
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowAccountReady(false)}
+              className="shrink-0 rounded-full border border-[#157A7A] px-3 py-1 text-xs font-semibold text-[#157A7A] hover:bg-white"
             >
               {t("dashboardExtra.dismiss")}
             </button>

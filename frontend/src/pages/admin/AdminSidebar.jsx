@@ -8,6 +8,7 @@ import {
   FileText,
   CheckSquare,
   CreditCard,
+  CalendarCheck,
   BarChart3,
   Settings,
 } from "lucide-react";
@@ -19,6 +20,7 @@ const AdminSidebar = ({ isOpen, onClose }) => {
     { icon: <CheckSquare size={20} />, label: "Published Results", path: "/admin/publishedresults" },
     { icon: <Users size={20} />, label: "Users", path: "/admin/usermanagement" },
     { icon: <CreditCard size={20} />, label: "Payments", path: "/admin/payments" },
+    { icon: <CalendarCheck size={20} />, label: "Counselling Bookings", path: "/admin/bookings" },
     { icon: <BarChart3 size={20} />, label: "Analytics", path: "/admin/analytics" },
     { icon: <Settings size={20} />, label: "Settings", path: "/admin/settings" },
   ];

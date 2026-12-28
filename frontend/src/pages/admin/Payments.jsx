@@ -111,7 +111,9 @@ const Payments = () => {
         p.refundedAmount > 0 ? p.refundedAmountLabel : "",
         p.refundedAtLabel || "",
       ]
-        .map((v) => `"${String(v).replace(/"/g, '""')}"`)
+        // A name starting with = + - or @ would run as a formula in Excel.
+        .map((v) => String(v).replace(/^[=+\-@\t\r]/, "'$&"))
+        .map((v) => `"${v.replace(/"/g, '""')}"`)
         .join(",")
     );
     // Leading BOM: Excel assumes the system codepage for a .csv otherwise,

@@ -18,6 +18,8 @@ import NotFound, { RouteError } from "./pages/NotFound";
 
 const Home = lazy(() => import("./pages/Home"));
 const Auth = lazy(() => import("./pages/Auth"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Test = lazy(() => import("./pages/Test"));
 const Pretest = lazy(() => import("./pages/Pretest"));
@@ -40,6 +42,7 @@ const TestSubmissions = lazy(() => import("./pages/admin/TestSubmissions"));
 const PublishedResult = lazy(() => import("./pages/admin/PublishedResult"));
 const UserManagement = lazy(() => import("./pages/admin/UserManagement"));
 const Payments = lazy(() => import("./pages/admin/Payments"));
+const Bookings = lazy(() => import("./pages/admin/Bookings"));
 const Analytics = lazy(() => import("./pages/admin/Analytics"));
 const Settings = lazy(() => import("./pages/admin/Settings"));
 const ReviewSubmission = lazy(() => import("./pages/admin/ReviewSubmission"));
@@ -74,6 +77,8 @@ const router = createBrowserRouter([
       { path: "/", element: studentPage(<Home />) },
       { path: "/login", element: withSuspense(<Auth />) },
       { path: "/signup", element: withSuspense(<Auth />) },
+      { path: "/forgot-password", element: withSuspense(<ForgotPassword />) },
+      { path: "/reset-password", element: withSuspense(<ResetPassword />) },
       { path: "/test", element: studentPage(<Test />) },
       { path: "/pretest", element: protectedPage(<Pretest />) },
       { path: "/Pretest", element: protectedPage(<Pretest />) },
@@ -166,6 +171,10 @@ const router = createBrowserRouter([
       {
         path: "payments",
         element: withSuspense(<Payments />),
+      },
+      {
+        path: "bookings",
+        element: withSuspense(<Bookings />),
       },
       {
         path: "analytics",

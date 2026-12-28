@@ -104,9 +104,9 @@ const supportPagesSchema = new mongoose.Schema(
 const counsellingSchema = new mongoose.Schema(
   {
     // PAISE, matching how every Razorpay amount is handled elsewhere
-    // (Payment.amount, order.amount). 150000 = ₹1500, GST-inclusive.
-    fee: { type: Number, default: 150000, min: 0 },
-    durationMinutes: { type: Number, default: 50, min: 1 },
+    // (Payment.amount, order.amount). 99900 = ₹999, the full amount charged.
+    fee: { type: Number, default: 99900, min: 0 },
+    durationMinutes: { type: Number, default: 45, min: 1 },
     active: { type: Boolean, default: true },
   },
   { _id: false }
@@ -651,6 +651,13 @@ assessmentConfigSchema.statics.getOrCreateDefault = async function getOrCreateDe
   // stored value rather than a phantom one.
   if (!cfg.counselling) {
     cfg.counselling = {};
+    changed = true;
+  }
+  // The first defaults (₹1500, 50 minutes) were placeholders and were stored
+  // in every database. Client-confirmed on 2026-12-28: ₹999, 45 minutes.
+  if (cfg.counselling.fee === 150000 && cfg.counselling.durationMinutes === 50) {
+    cfg.counselling.fee = 99900;
+    cfg.counselling.durationMinutes = 45;
     changed = true;
   }
 

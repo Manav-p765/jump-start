@@ -12,8 +12,6 @@ import {
 } from "lucide-react";
 import { AuthContext } from "../context/AuthContext";
 import {
-  apiUnavailableMessage,
-  getApiV1Url,
   googleClientId,
   googleConfigMessage,
   isGoogleAuthConfigured,
@@ -33,14 +31,17 @@ const SIGNUP_BENEFIT_KEYS = [
   "auth.signupBenefitResults",
 ];
 
-const getPostLoginDestination = (authResponse) =>
-  authResponse?.data?.user?.role === "admin" ? "/admin/dashboard" : "/dashboard";
+// Only the booking page asks to come back; `from` never leaves this site.
+const getPostLoginDestination = (authResponse, from) => {
+  if (authResponse?.data?.user?.role === "admin") return "/admin/dashboard";
+  return from === "/bookcounselling" ? from : "/dashboard";
+};
 
 /* ── component ───────────────────────────────────────── */
 
 export default function Auth() {
   const { t } = useTranslation();
-  const { login, loginWithGoogle } = useContext(AuthContext);
+  const { login, signup, loginWithGoogle } = useContext(AuthContext);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -77,18 +78,14 @@ export default function Auth() {
 
   /* ── Google OAuth ────────────────────────────────────── */
 
-  const googleBtnRef = useRef(null);
+  const loginGoogleRef = useRef(null);
+  const signupGoogleRef = useRef(null);
 
   const handleGoogleResponse = async (response) => {
     try {
       const idToken = response.credential;
-      if (isLogin) {
-        const authResponse = await loginWithGoogle(idToken);
-        navigate(getPostLoginDestination(authResponse), { replace: true });
-      } else {
-        await loginWithGoogle(idToken);
-        navigate("/dashboard");
-      }
+      const authResponse = await loginWithGoogle(idToken);
+      navigate(getPostLoginDestination(authResponse, location.state?.from), { replace: true });
     } catch (err) {
       console.error("Google Auth Error:", err);
       setError(err.message || t("auth.googleLoginError"));
@@ -129,13 +126,14 @@ export default function Auth() {
           ux_mode: "popup",
         });
 
-        const buttonRoot = document.getElementById("google-auth-btn");
-        const buttonWidth = Math.max(buttonRoot?.clientWidth || 0, 280);
-
-        window.google.accounts.id.renderButton(buttonRoot, {
-          theme: "outline",
-          size: "large",
-          width: buttonWidth,
+        [loginGoogleRef.current, signupGoogleRef.current].forEach((root) => {
+          if (!root) return;
+          window.google.accounts.id.renderButton(root, {
+            theme: "outline",
+            size: "large",
+            text: "continue_with",
+            width: Math.max(root.clientWidth, 280),
+          });
         });
       })
       .catch(() => {
@@ -151,7 +149,7 @@ export default function Auth() {
     setLoading(true);
     try {
       const authResponse = await login({ email, password });
-      navigate(getPostLoginDestination(authResponse), { replace: true });
+      navigate(getPostLoginDestination(authResponse, location.state?.from), { replace: true });
     } catch (err) {
       setError(err.message || t("auth.invalidCredentials"));
     } finally {
@@ -163,23 +161,12 @@ export default function Auth() {
     e.preventDefault();
     setLoading(true);
     setMsg("");
+    setError("");
     try {
-      const res = await fetch(getApiV1Url("/user/auth/register"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(signupForm),
-      });
-      const data = await res.json();
-      if (res.ok) {
-        setMsg(t("auth.signupSuccessful"));
-        window.setTimeout(() => {
-          setIsLogin(true);
-        }, 600);
-      } else {
-        setMsg(data.msg || data.message || t("auth.signupFailed"));
-      }
-    } catch {
-      setMsg(apiUnavailableMessage);
+      await signup(signupForm);
+      navigate("/dashboard", { replace: true, state: { justSignedUp: true } });
+    } catch (err) {
+      setMsg(err.message || t("auth.signupFailed"));
     } finally {
       setLoading(false);
     }
@@ -297,6 +284,14 @@ export default function Auth() {
                     </div>
                   </div>
 
+                  <Link
+                    to="/forgot-password"
+                    state={{ email }}
+                    className="inline-block text-sm font-semibold text-[#157A7A] hover:underline"
+                  >
+                    {t("auth.forgotPassword")}
+                  </Link>
+
                   {error && isLogin ? (
                     <p className="text-sm text-red-600">{error}</p>
                   ) : null}
@@ -311,7 +306,7 @@ export default function Auth() {
                   </button>
                 </form>
 
-                <div className="mt-4" id="google-auth-btn" />
+                <div className="mt-4" ref={loginGoogleRef} />
 
                 <p className="mt-6 text-sm text-[#65758B]">
                   {t("auth.noAccount")}{" "}
@@ -327,6 +322,14 @@ export default function Auth() {
 
               {/* ── Signup Form ── */}
               <div className="w-full shrink-0">
+                {isGoogleAuthConfigured ? (
+                  <>
+                    <div ref={signupGoogleRef} />
+                    <p className="my-4 text-sm text-[#65758B]">
+                      {t("auth.orSignupWithEmail")}
+                    </p>
+                  </>
+                ) : null}
                 <form className="space-y-3 sm:space-y-5" onSubmit={handleSignupSubmit}>
                   <div>
                     <label htmlFor="signup-name" className="mb-2 block text-sm font-semibold text-[#344054]">
@@ -429,16 +432,7 @@ export default function Auth() {
                   </div>
 
                   {msg ? (
-                    <p
-                      className={`text-sm ${
-                        msg.toLowerCase().includes("successful") ||
-                        msg === t("auth.signupSuccessful")
-                          ? "text-emerald-700"
-                          : "text-red-600"
-                      }`}
-                    >
-                      {msg}
-                    </p>
+                    <p className="text-sm text-red-600">{msg}</p>
                   ) : null}
 
                   {error && !isLogin ? (

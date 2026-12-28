@@ -9,9 +9,8 @@ const run = async () => {
   console.log(
     JSON.stringify(
       {
-        success: true,
+        success: !result.skipped,
         email: process.env.ADMIN_EMAIL || "admin@jumpstart.local",
-        password: process.env.ADMIN_PASSWORD || "Admin@12345",
         role: result.role,
         created: result.created,
       },

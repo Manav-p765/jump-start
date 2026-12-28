@@ -25,6 +25,7 @@ const RESEND_API_URL = "https://api.resend.com/emails";
 // domain verified in Resend before sending to real users.
 const DEFAULT_FROM = `${company.brandName} <onboarding@resend.dev>`;
 const DEFAULT_TEMPLATE = "jumpstride-base";
+const RETRY_DELAYS_MS = [1000, 4000];
 
 export const isEmailConfigured = () =>
   Boolean(String(process.env.RESEND_API_KEY || "").trim());
@@ -118,18 +119,34 @@ export const sendEmail = async ({
   };
   if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
 
-  const res = await fetch(RESEND_API_URL, {
-    method: "POST",
-    headers,
-    body: JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(
-      `[email] Resend ${res.status}: ${data?.message || res.statusText}`
-    );
+  // Retry network errors, 429 and 5xx. Only with an idempotency key, so a
+  // request that did get through is never sent twice.
+  const attempts = idempotencyKey ? RETRY_DELAYS_MS.length + 1 : 1;
+  for (let attempt = 1; ; attempt += 1) {
+    let failure;
+    let retryable = true;
+    try {
+      const res = await fetch(RESEND_API_URL, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(10_000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        console.log(`[email] sent "${subject}" id=${data.id}`);
+        return { id: data.id };
+      }
+      retryable = res.status === 429 || res.status >= 500;
+      failure = `Resend ${res.status}: ${data?.message || res.statusText}`;
+    } catch (err) {
+      failure = `Resend unreachable: ${err.message}`;
+    }
+    if (!retryable || attempt >= attempts) {
+      throw new Error(`[email] FAILED "${subject}" after ${attempt} attempt(s): ${failure}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt - 1]));
   }
-  return { id: data.id };
 };
 
 /**
@@ -164,3 +181,21 @@ export const welcomeEmail = (user) => ({
 
 export const sendWelcomeEmail = (user) =>
   sendEmailInBackground(welcomeEmail(user));
+
+// The token sits in the URL fragment, which browsers never send to a server,
+// so it stays out of access logs and Referer headers.
+export const passwordResetEmail = (user, token) => ({
+  to: user.email,
+  subject: `Reset your ${company.brandName} password`,
+  name: user.name,
+  heading: "Reset your password",
+  messageHtml:
+    `<p style="margin:0 0 12px 0;">Use the button below to choose a new password. The link works once and expires in 1 hour.</p>` +
+    `<p style="margin:0;">If you did not ask for this, you can ignore this email. Your password stays the same.</p>`,
+  ctaText: "Choose a new password",
+  ctaUrl: `/reset-password#token=${token}`,
+  idempotencyKey: `reset-${token.slice(0, 16)}`,
+});
+
+export const sendPasswordResetEmail = (user, token) =>
+  sendEmailInBackground(passwordResetEmail(user, token));

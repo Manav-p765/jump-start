@@ -249,7 +249,7 @@ const toPublicSupportPages = (cfg) =>
 const toPublicCounselling = (cfg) => ({
   fee: Number(cfg?.counselling?.fee ?? 0),
   currency: "INR",
-  durationMinutes: Number(cfg?.counselling?.durationMinutes ?? 50),
+  durationMinutes: Number(cfg?.counselling?.durationMinutes ?? 45),
   active: cfg?.counselling?.active !== false,
 });
 
@@ -430,6 +430,13 @@ export const putAdminPackage = async (req, res) => {
     const idx = (cfg.packages || []).findIndex((p) => p.id === req.params.packageId);
     if (idx < 0) return res.status(404).json({ success: false, msg: "Package not found" });
     const existing = cfg.packages[idx];
+    // An empty price field arrives as 0, which would leave a paid package
+    // that checkout refuses to sell.
+    const amount = Number(req.body?.amount ?? existing.amount);
+    const minimum = req.params.packageId === PRIMARY_PACKAGE_ID ? 1 : 0;
+    if (!Number.isFinite(amount) || amount < minimum) {
+      return res.status(400).json({ success: false, msg: `Price must be at least ₹${minimum}.` });
+    }
     const next = normalizePackage({ ...existing.toObject(), ...req.body, sections: existing.sections }, existing.sortOrder);
     next.id = req.params.packageId;
     next.active = true;
@@ -458,6 +465,17 @@ export const putAdminPackageSections = async (req, res) => {
     const cfg = await getCfg();
     const pkg = findPackage(cfg, req.params.packageId);
     if (!pkg) return res.status(404).json({ success: false, msg: "Package not found" });
+    // A dropped section takes its question bank with it, and there is no undo.
+    const kept = new Set(sections.map((s) => Number(s?.sectionId)));
+    const lost = (pkg.sections || []).find(
+      (s) => s.questions?.length > 0 && !kept.has(Number(s.sectionId))
+    );
+    if (lost) {
+      return res.status(409).json({
+        success: false,
+        msg: `"${lost.title}" has ${lost.questions.length} questions and can't be removed. Turn it off instead.`,
+      });
+    }
     pkg.sections = sections.map((s, i) => {
       const existing = (pkg.sections || []).find((x) => x.sectionId === Number(s.sectionId));
       return {
@@ -625,20 +643,49 @@ export const postSyncSectionFromGoogleSheet = async (req, res) => {
     const { csvUrl } = req.body || {};
     if (!csvUrl) return res.status(400).json({ success: false, msg: "csvUrl is required" });
 
+    // The server fetches this URL, so only Google Sheets is allowed; anything
+    // else could reach internal services.
+    let sheetUrl;
+    try {
+      sheetUrl = new URL(String(csvUrl));
+    } catch {
+      sheetUrl = null;
+    }
+    if (sheetUrl?.protocol !== "https:" || sheetUrl.hostname !== "docs.google.com") {
+      return res.status(400).json({
+        success: false,
+        msg: "csvUrl must be a https://docs.google.com link",
+      });
+    }
+
     const cfg = await getCfg();
     const pkg = findPackage(cfg, req.params.packageId);
     if (!pkg) return res.status(404).json({ success: false, msg: "Package not found" });
     const section = (pkg.sections || []).find((s) => s.sectionId === sectionId);
     if (!section) return res.status(404).json({ success: false, msg: "Section not found" });
 
-    const response = await fetch(csvUrl);
+    const response = await fetch(sheetUrl);
     if (!response.ok) return res.status(400).json({ success: false, msg: `Failed to fetch CSV (${response.status})` });
     const raw = await response.text();
     const rows = parseCsv(raw);
     const questions = mapRowsToQuestions(rows);
     if (!questions.length) return res.status(400).json({ success: false, msg: "No questions parsed from CSV" });
 
-    section.questions = questions;
+    // The sheet has no Gujarati columns: keep the translation of every
+    // question whose English did not change.
+    const before = new Map(
+      section.toObject().questions.map((q) => [String(q.questionId || ""), q])
+    );
+    section.questions = questions.map((q) => {
+      const old = before.get(q.questionId);
+      if (!old) return q;
+      const sameOptions = JSON.stringify(old.options || []) === JSON.stringify(q.options);
+      return {
+        ...q,
+        text_gu: old.text === q.text ? old.text_gu : "",
+        options_gu: sameOptions ? old.options_gu : [],
+      };
+    });
     section.sheetCsvUrl = csvUrl;
     await cfg.save();
     return res.status(200).json({

@@ -59,6 +59,11 @@ const buildReceipt = () =>
     40
   );
 
+// A PAID order must be honoured even if the package was switched off after
+// the student opened checkout, so this does not filter on `active`.
+const findPaidPackage = (cfg, packageId) =>
+  (cfg.packages || []).find((p) => p.id === packageId);
+
 // Rupees -> paise. Razorpay takes currency subunits: 1999 => 199900.
 const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
 
@@ -319,7 +324,7 @@ export const verifyPayment = async (req, res) => {
   } = req.body || {};
 
   try {
-    if (!orderId || !paymentId || !signature) {
+    if (![orderId, paymentId, signature].every((v) => typeof v === "string" && v)) {
       return res.status(400).json({
         success: false,
         msg: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required",
@@ -403,7 +408,7 @@ export const verifyPayment = async (req, res) => {
     if (!user)
       return res.status(404).json({ success: false, msg: "User not found" });
 
-    const pkg = getActivePackages(cfg).find((p) => p.id === payment.packageId);
+    const pkg = findPaidPackage(cfg, payment.packageId);
     if (!pkg) {
       return res
         .status(404)
@@ -524,6 +529,12 @@ export const verifyPayment = async (req, res) => {
  * `req.body` is a Buffer — this route mounts ahead of the global
  * express.json() (server.js) so the raw bytes survive for HMAC validation.
  */
+const isTransientDbError = (err) =>
+  err?.name === "VersionError" ||
+  /^Mongo(ose)?(Network|ServerSelection|NotConnected|PoolCleared|WaitQueue)/.test(err?.name || "") ||
+  /buffering timed out/.test(err?.message || "") ||
+  err?.hasErrorLabel?.("RetryableWriteError") === true;
+
 export const handleWebhook = async (req, res) => {
   // --- 1. Signature, before anything else --------------------------------
   const signature = req.headers["x-razorpay-signature"];
@@ -591,9 +602,13 @@ export const handleWebhook = async (req, res) => {
         break;
     }
   } catch (err) {
-    // Deliberately still 200. A 500 makes Razorpay retry, and if the failure
-    // is deterministic (bad data) it retries forever. The log is the alarm.
     console.error("[webhook] handler error for", eventName, err);
+    // A database hiccup passes, and the student has paid: ask Razorpay to
+    // deliver again (every handler is safe to repeat). Anything else would
+    // fail the same way each time, so it stays a 200; the log is the alarm.
+    if (isTransientDbError(err)) {
+      return res.status(503).json({ success: false, msg: "Try again later" });
+    }
   }
 
   return res.status(200).json({ success: true, received: true });
@@ -679,7 +694,7 @@ async function onPaymentCaptured(event) {
 
   const cfg = await AssessmentConfig.getOrCreateDefault();
   const packageId = payment.packageId || notes.packageId;
-  const pkg = getActivePackages(cfg).find((p) => p.id === packageId);
+  const pkg = findPaidPackage(cfg, packageId);
   if (!pkg) {
     console.warn("[webhook] payment.captured: package not found", { orderId, packageId });
     await payment.save();
@@ -742,10 +757,8 @@ async function onPaymentFailed(event) {
     console.warn("[webhook] payment.failed missing order_id");
     return;
   }
-  // Counselling booking? Record the failure and stop. Deliberately does NOT
-  // release the slot: the reservation still has its 5-minute window, and a
-  // failed attempt is often followed by a successful retry on the same order
-  // (a mistyped UPI PIN). The lapse handles release on its own.
+  // Counselling booking? Record the failure and stop. A failed attempt is
+  // often followed by a successful retry on the same order.
   const failedBooking = await Booking.findOne({ razorpayOrderId: orderId });
   if (failedBooking) {
     noteBookingEvent(failedBooking, "payment.failed");
@@ -831,7 +844,7 @@ async function onRefund(event, eventName) {
     console.warn("[webhook] refund event missing order_id", eventName);
     return;
   }
-  // Counselling booking? A full refund cancels it and frees the slot; a
+  // Counselling booking? A full refund cancels it; a
   // partial one is recorded only.
   const refundedBooking = await Booking.findOne({ razorpayOrderId: orderId });
   if (refundedBooking) {

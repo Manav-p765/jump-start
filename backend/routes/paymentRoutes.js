@@ -6,6 +6,7 @@
 // precedent at server.js:69-75.
 import express from "express";
 import { protect } from "../middleware/auth.js";
+import { orderLimiter } from "../middleware/rateLimit.js";
 import {
   createOrder,
   getMyPaymentReceipt,
@@ -14,7 +15,7 @@ import {
 
 const router = express.Router();
 
-router.post("/order", protect, createOrder);
+router.post("/order", protect, orderLimiter, createOrder);
 router.post("/verify", protect, verifyPayment);
 // PDF receipt for one of the caller's own captured payments (:id = Payment._id).
 router.get("/:id/receipt", protect, getMyPaymentReceipt);

@@ -81,6 +81,47 @@ export const AuthProvider = ({ children }) => {
     return data;
   }, []);
 
+  // Creates the account and signs the user in with the returned session.
+  const signup = useCallback(async (form) => {
+    let res;
+    try {
+      res = await fetch(getApiV1Url("/user/auth/register"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+    } catch {
+      throw new Error(apiUnavailableMessage);
+    }
+
+    const data = await res.json();
+
+    if (!data.success) {
+      throw new Error(data.msg || data.message || "");
+    }
+
+    const userObj = data.data?.user;
+    const tokenStr = data.data?.auth_token;
+
+    if (!tokenStr) throw new Error("No token received");
+
+    setUser(userObj);
+    setToken(tokenStr);
+
+    localStorage.setItem("user", JSON.stringify(userObj));
+    localStorage.setItem("token", tokenStr);
+
+    return data;
+  }, []);
+
+  // Stores a session the API returned (password reset or change).
+  const startSession = useCallback((userObj, tokenStr) => {
+    setUser(userObj);
+    setToken(tokenStr);
+    localStorage.setItem("user", JSON.stringify(userObj));
+    localStorage.setItem("token", tokenStr);
+  }, []);
+
   const loginWithGoogle = useCallback(async (google_id_token) => {
     let res;
     try {
@@ -138,12 +179,14 @@ export const AuthProvider = ({ children }) => {
       user,
       token,
       login,
+      signup,
+      startSession,
       loginWithGoogle,
       updateUser,
       logout,
       loading,
     }),
-    [user, token, login, loginWithGoogle, updateUser, logout, loading]
+    [user, token, login, signup, startSession, loginWithGoogle, updateUser, logout, loading]
   );
 
   return (

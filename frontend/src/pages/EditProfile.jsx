@@ -26,6 +26,9 @@ export default function EditProfile() {
   const [message, setMessage] = useState("");
   const [profile, setProfile] = useState(null);
   const [form, setForm] = useState(initialForm);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const emailChanged =
+    form.email.trim().toLowerCase() !== (profile?.email || "").toLowerCase();
 
   useEffect(() => {
     api
@@ -69,7 +72,10 @@ export default function EditProfile() {
     setError("");
 
     try {
-      const res = await api.patch("/v1/user/profile", form);
+      const res = await api.patch("/v1/user/profile", {
+        ...form,
+        ...(emailChanged ? { currentPassword } : {}),
+      });
       const updatedUser = res?.data?.data?.user;
 
       if (updatedUser) {
@@ -171,6 +177,24 @@ export default function EditProfile() {
                 onChange={(e) => handleChange("email", e.target.value)}
                 className="h-[58px] w-full rounded-2xl border border-[#E1E7EF] bg-white px-4 text-sm text-[#0F1729] outline-none focus:border-[#188B8B]"
               />
+              {emailChanged ? (
+                <div className="mt-3">
+                  <label
+                    htmlFor="edit-current-password"
+                    className="mb-2 block text-sm font-semibold text-[#344054]"
+                  >
+                    {t("editProfile.currentPasswordLabel")}
+                  </label>
+                  <input
+                    id="edit-current-password"
+                    type="password"
+                    autoComplete="current-password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="h-[58px] w-full rounded-2xl border border-[#E1E7EF] bg-white px-4 text-sm text-[#0F1729] outline-none focus:border-[#188B8B]"
+                  />
+                </div>
+              ) : null}
             </div>
 
             <div>
