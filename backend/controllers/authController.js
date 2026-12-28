@@ -1,7 +1,17 @@
+import crypto from "crypto";
 import jwt from "jsonwebtoken";
 import { OAuth2Client } from "google-auth-library";
 import User from "../models/User.js";
-import { sendWelcomeEmail } from "../services/emailService.js";
+import {
+  sendPasswordResetEmail,
+  sendWelcomeEmail,
+} from "../services/emailService.js";
+
+const RESET_TTL_MS = 60 * 60 * 1000;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const isText = (value) => typeof value === "string" && value.trim() !== "";
+const hashResetToken = (token) =>
+  crypto.createHash("sha256").update(token).digest("hex");
 
 const googleClientIds = (process.env.GOOGLE_CLIENT_ID || "")
   .split(",")
@@ -14,7 +24,7 @@ const googleClient = googleClientIds.length > 0 ? new OAuth2Client() : null;
 // alongside the Mongo id. Lets request handlers and middleware read
 // the human-readable id without a DB hit. The id (Mongo _id) remains
 // the canonical authentication subject — jumpstartId is informational.
-const signToken = (id, jumpstartId = "") =>
+export const signToken = (id, jumpstartId = "") =>
   jwt.sign({ id, jumpstartId }, process.env.JWT_SECRET, { expiresIn: "7d" });
 
 // POST /api/v1/user/auth/register
@@ -22,10 +32,17 @@ export const register = async (req, res) => {
   try {
     const { name, email, password, password_confirmation, mobile } = req.body;
 
-    if (!name || !email || !password) {
+    if (!isText(name) || !isText(email) || !isText(password)) {
       return res.status(400).json({
         success: false,
         message: "Name, email and password are required",
+      });
+    }
+
+    if (!EMAIL_RE.test(email.trim())) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a valid email address",
       });
     }
 
@@ -43,7 +60,7 @@ export const register = async (req, res) => {
       });
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase() });
+    const existing = await User.findOne({ email: email.toLowerCase().trim() });
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -56,6 +73,8 @@ export const register = async (req, res) => {
       email: email.toLowerCase().trim(),
       password,
       mobile: (mobile || "").toString().trim(),
+      // Signup signs the user in (token below), so it counts as a login.
+      lastLoginAt: new Date(),
     });
 
     // Fire-and-forget: a mail failure must never fail the signup.
@@ -69,9 +88,20 @@ export const register = async (req, res) => {
       message: "Signup successful!",
       data: {
         jumpstartId: user.jumpstartId || "",
+        // Same shape as login. Without a session here, new users landed on
+        // an empty login form and signed up again with a second email.
+        user: user.toAuthJSON(),
+        auth_token: signToken(user._id, user.jumpstartId || ""),
       },
     });
   } catch (err) {
+    // Two signups for the same email at once: the unique index stops one.
+    if (err?.code === 11000 && err?.keyPattern?.email) {
+      return res.status(400).json({
+        success: false,
+        message: "User with this email already exists",
+      });
+    }
     console.error("Register error:", err);
     res.status(500).json({
       success: false,
@@ -85,14 +115,14 @@ export const login = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email || !password) {
+    if (!isText(email) || !isText(password)) {
       return res.status(400).json({
         success: false,
         msg: "Email and password are required",
       });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase() });
+    const user = await User.findOne({ email: email.toLowerCase().trim() });
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -149,7 +179,7 @@ export const socialLogin = async (req, res) => {
   try {
     const { provider, token: idToken } = req.body;
 
-    if (provider !== "google" || !idToken) {
+    if (provider !== "google" || !isText(idToken)) {
       return res.status(400).json({
         success: false,
         msg: "Provider and token are required",
@@ -180,9 +210,17 @@ export const socialLogin = async (req, res) => {
       });
     }
 
-    let user = await User.findOne({
-      $or: [{ googleId }, { email }],
-    });
+    // An unverified address must not open someone else's account.
+    if (payload.email_verified !== true) {
+      return res.status(400).json({
+        success: false,
+        msg: "Please verify your Google email address first",
+      });
+    }
+
+    // The linked account wins; an email match is only the fallback.
+    let user =
+      (await User.findOne({ googleId })) || (await User.findOne({ email }));
 
     if (user) {
       if (user.isSuspended) {
@@ -237,5 +275,89 @@ export const socialLogin = async (req, res) => {
       success: false,
       msg: err.message || "Google login failed",
     });
+  }
+};
+
+// POST /api/v1/user/auth/forgot-password   Body: { email }
+//
+// The reply is the same whether or not the account exists, so it cannot be
+// used to find out who has one.
+export const forgotPassword = async (req, res) => {
+  const email = req.body?.email;
+  if (!isText(email) || !EMAIL_RE.test(email.trim())) {
+    return res
+      .status(400)
+      .json({ success: false, msg: "Please enter a valid email address" });
+  }
+
+  try {
+    const token = crypto.randomBytes(32).toString("hex");
+    // Google-only accounts are included: the link proves they own the inbox,
+    // and it gives them a password as well.
+    const user = await User.findOneAndUpdate(
+      { email: email.trim().toLowerCase(), isSuspended: { $ne: true } },
+      {
+        $set: {
+          passwordResetHash: hashResetToken(token),
+          passwordResetExpiresAt: new Date(Date.now() + RESET_TTL_MS),
+        },
+      }
+    )
+      .select("name email")
+      .lean();
+    if (user) sendPasswordResetEmail(user, token);
+
+    return res.status(200).json({
+      success: true,
+      msg: "If an account uses this email, a reset link is on its way.",
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, msg: err.message });
+  }
+};
+
+// POST /api/v1/user/auth/reset-password   Body: { token, password }
+export const resetPassword = async (req, res) => {
+  const { token, password } = req.body || {};
+  if (!isText(password) || password.length < 6) {
+    return res.status(400).json({
+      success: false,
+      msg: "Password must be at least 6 characters",
+    });
+  }
+
+  try {
+    // Clearing the hash in the same write makes the link single-use.
+    const user = isText(token)
+      ? await User.findOneAndUpdate(
+          {
+            passwordResetHash: hashResetToken(token),
+            passwordResetExpiresAt: { $gt: new Date() },
+            isSuspended: { $ne: true },
+          },
+          { $unset: { passwordResetHash: 1, passwordResetExpiresAt: 1 } },
+          { new: true }
+        )
+      : null;
+    if (!user) {
+      return res.status(400).json({
+        success: false,
+        msg: "This reset link is invalid or has expired. Please request a new one.",
+      });
+    }
+
+    user.password = password; // the save hook also ends every older session
+    user.lastLoginAt = new Date();
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        user: user.toAuthJSON(),
+        auth_token: signToken(user._id, user.jumpstartId || ""),
+      },
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, msg: err.message });
   }
 };

@@ -1,11 +1,19 @@
 import User from "../models/User.js";
 
+// This password is in the repository, so it is only ever acceptable for a
+// database on the developer's own machine.
+const DEFAULT_PASSWORD = "Admin@12345";
+const isLocalDatabase = () =>
+  /^mongodb:\/\/(localhost|127\.0\.0\.1|\[::1\]|mongo)(:|\/|$)/i.test(
+    process.env.MONGODB_URI || ""
+  );
+
 const getAdminConfig = () => ({
   name: process.env.ADMIN_NAME || "Jumpstart Admin",
   email: (process.env.ADMIN_EMAIL || "admin@jumpstart.local")
     .toLowerCase()
     .trim(),
-  password: process.env.ADMIN_PASSWORD || "Admin@12345",
+  password: String(process.env.ADMIN_PASSWORD || "").trim() || DEFAULT_PASSWORD,
 });
 
 export const ensureAdminAccount = async ({
@@ -14,6 +22,16 @@ export const ensureAdminAccount = async ({
   const admin = getAdminConfig();
 
   let user = await User.findOne({ email: admin.email });
+  const unsafePassword =
+    admin.password === DEFAULT_PASSWORD && !isLocalDatabase();
+  if (unsafePassword && (!user || resetExistingPassword)) {
+    console.error(
+      "[admin] ADMIN_PASSWORD is not set (or is the default) — refusing to " +
+        "use the default password on a non-local database."
+    );
+    return { created: false, skipped: true, email: admin.email };
+  }
+
   if (!user) {
     user = new User({
       name: admin.name,

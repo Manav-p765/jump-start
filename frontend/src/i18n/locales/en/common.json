@@ -110,7 +110,23 @@
     "signupBenefitPurchased": "Unlock purchased tests and progress tracking.",
     "signupBenefitAnswers": "Save answers automatically during assessments.",
     "signupBenefitResults": "Access results, career matches, and counselling support.",
-    "loginShort": "Log in"
+    "loginShort": "Log in",
+    "orSignupWithEmail": "Or sign up with your email",
+    "accountReady": "Your account is ready. You are signed in as {{email}}. Use this email next time you sign in.",
+    "resetTitle": "Reset your password",
+    "resetIntro": "Enter your account email and we will send you a link to choose a new password.",
+    "resetSend": "Send reset link",
+    "resetSending": "Sending...",
+    "resetSent": "If an account uses {{email}}, a reset link is on its way. It works for 1 hour. Check Spam and Promotions too.",
+    "resetNewTitle": "Choose a new password",
+    "resetNewIntro": "You will be signed in once it is saved.",
+    "resetSave": "Save password",
+    "resetSaving": "Saving...",
+    "resetMismatch": "Passwords do not match",
+    "resetNoToken": "This reset link is incomplete. Please request a new one.",
+    "resetRequestNew": "Request a new link",
+    "resetFailed": "Could not complete this request. Please try again.",
+    "backToSignIn": "Back to sign in"
   },
   "home": {
     "heroBadge": "Career Assessment Platform",
@@ -521,7 +537,8 @@
     "schoolNameLabel": "School Name",
     "schoolLocationLabel": "School Location",
     "addressLabel": "Residential Address",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "currentPasswordLabel": "Current password (needed to change your email)"
   },
   "profileExtra": {
     "paymentHistoryTitle": "Payment History",

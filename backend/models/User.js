@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
+import { allocateJumpstartId } from "../services/jumpstartIdService.js";
 import {
   cloneResultProfile,
   cloneManualReviewItems,
@@ -542,6 +543,11 @@ const userSchema = new mongoose.Schema(
       default: null,
     },
     password: { type: String, minlength: 6, default: null },
+    // Sessions issued before this moment are rejected (middleware/auth.js).
+    passwordChangedAt: { type: Date, default: null },
+    // Forgot-password link: only the SHA-256 of the token is stored.
+    passwordResetHash: { type: String, select: false },
+    passwordResetExpiresAt: { type: Date, select: false },
     mobile: { type: String, trim: true, default: "" },
     city: { type: String, trim: true, default: "" },
     dateOfBirth: { type: String, trim: true, default: "" },
@@ -698,16 +704,17 @@ userSchema.pre("save", function (next) {
 userSchema.pre("save", async function (next) {
   if (!this.isModified("password") || !this.password) return next();
   this.password = await bcrypt.hash(this.password, 12);
+  // JWT iat is in whole seconds, so floor to match: a token signed right
+  // after this save must stay valid.
+  if (!this.isNew) {
+    this.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+  }
   next();
 });
 
 // Prompt-9 Fix 1: assign a human-readable Jumpstart ID on first save.
-// Skip if already set (idempotent — running the migration after this
-// hook does nothing). The unique index on jumpstartId is the final
-// safety net against the count-then-save race window; if a concurrent
-// signup grabs the same counter, we retry once with a freshly-counted
-// suffix. Beyond two retries we give up and let the unique-index
-// violation surface as a save error rather than spinning forever.
+// Skip if already set. Numbers come from an atomic counter
+// (services/jumpstartIdService.js); the unique index is the safety net.
 //
 // An empty in-memory value is NOT proof the user has no ID: a document
 // loaded with a .select() that omits jumpstartId also reads as empty, and
@@ -717,7 +724,6 @@ userSchema.pre("save", async function (next) {
 userSchema.pre("save", async function (next) {
   if (this.jumpstartId) return next();
   const Model = this.constructor;
-  const year = new Date().getFullYear();
   try {
     if (!this.isNew) {
       const stored = await Model.findById(this._id)
@@ -726,18 +732,7 @@ userSchema.pre("save", async function (next) {
       if (stored?.jumpstartId) return next();
     }
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const count = await Model.countDocuments();
-      const candidate = `JS-${year}-${String(count + 1 + attempt).padStart(5, "0")}`;
-      const clash = await Model.exists({ jumpstartId: candidate });
-      if (!clash) {
-        this.jumpstartId = candidate;
-        return next();
-      }
-    }
-    // Final fallback — base on createdAt timestamp so it's still
-    // year-prefixed but globally unique.
-    this.jumpstartId = `JS-${year}-${Date.now().toString().slice(-5)}`;
+    this.jumpstartId = await allocateJumpstartId(Model);
     next();
   } catch (err) {
     next(err);

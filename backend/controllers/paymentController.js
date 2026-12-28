@@ -59,6 +59,11 @@ const buildReceipt = () =>
     40
   );
 
+// A PAID order must be honoured even if the package was switched off after
+// the student opened checkout, so this does not filter on `active`.
+const findPaidPackage = (cfg, packageId) =>
+  (cfg.packages || []).find((p) => p.id === packageId);
+
 // Rupees -> paise. Razorpay takes currency subunits: 1999 => 199900.
 const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
 
@@ -319,7 +324,7 @@ export const verifyPayment = async (req, res) => {
   } = req.body || {};
 
   try {
-    if (!orderId || !paymentId || !signature) {
+    if (![orderId, paymentId, signature].every((v) => typeof v === "string" && v)) {
       return res.status(400).json({
         success: false,
         msg: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required",
@@ -403,7 +408,7 @@ export const verifyPayment = async (req, res) => {
     if (!user)
       return res.status(404).json({ success: false, msg: "User not found" });
 
-    const pkg = getActivePackages(cfg).find((p) => p.id === payment.packageId);
+    const pkg = findPaidPackage(cfg, payment.packageId);
     if (!pkg) {
       return res
         .status(404)
@@ -679,7 +684,7 @@ async function onPaymentCaptured(event) {
 
   const cfg = await AssessmentConfig.getOrCreateDefault();
   const packageId = payment.packageId || notes.packageId;
-  const pkg = getActivePackages(cfg).find((p) => p.id === packageId);
+  const pkg = findPaidPackage(cfg, packageId);
   if (!pkg) {
     console.warn("[webhook] payment.captured: package not found", { orderId, packageId });
     await payment.save();

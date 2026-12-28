@@ -18,6 +18,8 @@ import NotFound, { RouteError } from "./pages/NotFound";
 
 const Home = lazy(() => import("./pages/Home"));
 const Auth = lazy(() => import("./pages/Auth"));
+const ForgotPassword = lazy(() => import("./pages/ForgotPassword"));
+const ResetPassword = lazy(() => import("./pages/ResetPassword"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
 const Test = lazy(() => import("./pages/Test"));
 const Pretest = lazy(() => import("./pages/Pretest"));
@@ -74,6 +76,8 @@ const router = createBrowserRouter([
       { path: "/", element: studentPage(<Home />) },
       { path: "/login", element: withSuspense(<Auth />) },
       { path: "/signup", element: withSuspense(<Auth />) },
+      { path: "/forgot-password", element: withSuspense(<ForgotPassword />) },
+      { path: "/reset-password", element: withSuspense(<ResetPassword />) },
       { path: "/test", element: studentPage(<Test />) },
       { path: "/pretest", element: protectedPage(<Pretest />) },
       { path: "/Pretest", element: protectedPage(<Pretest />) },

@@ -16,6 +16,9 @@ import paymentRoutes from "./routes/paymentRoutes.js";
 import paymentWebhookRoutes from "./routes/paymentWebhookRoutes.js";
 import counsellingRoutes from "./routes/counsellingRoutes.js";
 import vitalsRoutes from "./routes/vitals.js";
+import User from "./models/User.js";
+import { hideServerErrors } from "./middleware/hideServerErrors.js";
+import { syncJumpstartIdCounter } from "./services/jumpstartIdService.js";
 
 const PORT = process.env.PORT || 5000;
 
@@ -89,6 +92,7 @@ app.use("/api/vitals", vitalsRoutes);
 // mounted after the parser, below.
 app.use("/api/v1/user/payment/webhook", paymentWebhookRoutes);
 
+app.use(hideServerErrors);
 app.use(express.json());
 
 // Root – so visiting http://localhost:5000/ shows API is up
@@ -126,6 +130,10 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  // Bad JSON and oversized bodies are the caller's mistake, not a crash.
+  if (err.status >= 400 && err.status < 500) {
+    return res.status(err.status).json({ success: false, msg: "Invalid request" });
+  }
   console.error(err);
   res.status(500).json({ success: false, msg: "Server error" });
 });
@@ -166,12 +174,15 @@ const startServer = async () => {
         "etc.) will be skipped."
     );
   }
+  await syncJumpstartIdCounter(User);
   const adminStatus = await ensureAdminAccount();
-  console.log(
-    `Admin account ready for ${adminStatus.email}${
-      adminStatus.created ? " (created)" : ""
-    }`
-  );
+  if (!adminStatus.skipped) {
+    console.log(
+      `Admin account ready for ${adminStatus.email}${
+        adminStatus.created ? " (created)" : ""
+      }`
+    );
+  }
 
   // Auto-seed the Gujarati test package on boot so it's guaranteed to
   // exist in production without a manual seed step. Idempotent + insert-

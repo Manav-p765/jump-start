@@ -2,6 +2,8 @@ import User, {
   STUDENT_PROFILE_REQUIRED_FIELDS,
 } from "../models/User.js";
 import AssessmentConfig from "../models/AssessmentConfig.js";
+import Booking from "../models/Booking.js";
+import { signToken } from "./authController.js";
 import Coupon, { FULL_DISCOUNT_MSG } from "../models/Coupon.js";
 import { computeAssessmentResult } from "../utils/scoring/index.js";
 import {
@@ -855,7 +857,9 @@ export const purchasePackage = async (req, res) => {
     // computed price) and increment usedCount atomically only when the
     // claim is < maxUses, so concurrent purchases can't both squeeze
     // past a hard cap.
-    const trimmedCoupon = String(couponCode || "").trim().toUpperCase();
+    // A free package has nothing to discount, so it must not use up a coupon.
+    const trimmedCoupon =
+      originalAmount > 0 ? String(couponCode || "").trim().toUpperCase() : "";
     if (trimmedCoupon) {
       const coupon = await Coupon.findOne({ code: trimmedCoupon });
       if (!coupon) {
@@ -1164,9 +1168,25 @@ export const updateProfile = async (req, res) => {
         return res.status(400).json({ success: false, msg: "Valid email is required" });
       }
       if (normalized !== user.email) {
+        // The email controls password resets, so a borrowed or stolen
+        // session alone must not be able to change it.
+        if (!user.password) {
+          return res.status(400).json({
+            success: false,
+            msg: "Set a password first (use \"Forgot password?\" on the sign-in page), then change your email.",
+          });
+        }
+        if (!currentPassword || !(await user.comparePassword(String(currentPassword)))) {
+          return res.status(400).json({
+            success: false,
+            msg: "Enter your current password to change your email.",
+          });
+        }
         const existing = await User.findOne({ email: normalized, _id: { $ne: user._id } }).select("_id").lean();
         if (existing) return res.status(409).json({ success: false, msg: "Email is already in use" });
         user.email = normalized;
+        // A reset link already sent to the old address must stop working.
+        user.set({ passwordResetHash: undefined, passwordResetExpiresAt: undefined });
       }
     }
 
@@ -1214,6 +1234,11 @@ export const updateProfile = async (req, res) => {
       success: true,
       data: {
         user: user.toAuthJSON(),
+        // A new password ends every session, this one included; hand the
+        // caller a fresh one.
+        ...(newPassword !== undefined
+          ? { auth_token: signToken(user._id, user.jumpstartId || "") }
+          : {}),
       },
     });
   } catch (err) {
@@ -1224,11 +1249,12 @@ export const updateProfile = async (req, res) => {
 // GET /api/v1/user/init
 export const init = async (req, res) => {
   try {
-    const [storedUser, cfg] = await Promise.all([
+    const [storedUser, cfg, counsellingSessions] = await Promise.all([
       User.findById(req.user.id)
-        .select("name email testsCompleted testsInProgress reportsReady counsellingSessions topCareers resultProfile resultPublication assessmentReports selectedPackageId purchasedPackages purchaseHistory.packageId purchaseHistory.status testProgress studentProfile")
+        .select("name email testsCompleted testsInProgress reportsReady topCareers resultProfile resultPublication assessmentReports selectedPackageId purchasedPackages purchaseHistory.packageId purchaseHistory.status testProgress studentProfile")
         .lean(),
       AssessmentConfig.getOrCreateDefault(),
+      Booking.countDocuments({ userId: req.user.id, status: "booked" }),
     ]);
     if (!storedUser) return res.status(404).json({ success: false, msg: "User not found" });
     const user = hideRevokedReports(storedUser);
@@ -1299,7 +1325,7 @@ export const init = async (req, res) => {
         tests_completed: user.testsCompleted ?? 0,
         tests_in_progress: user.testsInProgress ?? 0,
         reports_ready: resultHistory.summary.publishedCount,
-        counselling_sessions: user.counsellingSessions ?? 0,
+        counselling_sessions: counsellingSessions,
         available_tests: buildAvailableTests(
           ownedPackages,
           {
@@ -1544,65 +1570,6 @@ export const getResultDetail = async (req, res) => {
   }
 };
 
-// PATCH /api/v1/user/results
-export const updateResults = async (req, res) => {
-  try {
-    const allowed = [
-      "overallScore",
-      "overallPercentile",
-      "completedTestsCount",
-      "totalTestsCount",
-      "careerPathwaysCount",
-      "testResults",
-      "sectionBreakdown",
-      "strengths",
-      "careerRecommendations",
-      "personalityType",
-      "reviewSummary",
-    ];
-    const nextProfileUpdates = {};
-    for (const key of allowed) {
-      if (req.body[key] !== undefined) {
-        nextProfileUpdates[key] = req.body[key];
-      }
-    }
-    if (!Object.keys(nextProfileUpdates).length) {
-      return res.status(400).json({ success: false, msg: "No valid fields to update" });
-    }
-
-    const user = await User.findById(req.user.id).select(
-      "jumpstartId resultProfile resultPublication assessmentReports topCareers reportsReady updatedAt createdAt"
-    );
-    if (!user) return res.status(404).json({ success: false, msg: "User not found" });
-    user.resultProfile = {
-      ...(user.resultProfile?.toObject ? user.resultProfile.toObject() : user.resultProfile || {}),
-      ...nextProfileUpdates,
-    };
-
-    if (Array.isArray(user.assessmentReports) && user.assessmentReports.length) {
-      const latestIndex = user.assessmentReports.length - 1;
-      const currentProfile =
-        user.assessmentReports[latestIndex]?.profile?.toObject
-          ? user.assessmentReports[latestIndex].profile.toObject()
-          : user.assessmentReports[latestIndex]?.profile || {};
-      user.assessmentReports[latestIndex].profile = {
-        ...currentProfile,
-        ...nextProfileUpdates,
-      };
-      user.assessmentReports[latestIndex].updatedAt = new Date();
-      syncLegacyStateFromReports(user);
-    }
-
-    await user.save();
-    return res.status(200).json({
-      success: true,
-      data: { resultProfile: user.resultProfile },
-    });
-  } catch (err) {
-    res.status(500).json({ success: false, msg: err.message || "Failed to update results" });
-  }
-};
-
 // GET /api/v1/user/test-progress
 export const getTestProgress = async (req, res) => {
   try {
@@ -1633,9 +1600,33 @@ export const getTestProgress = async (req, res) => {
 };
 
 // PATCH /api/v1/user/test-progress
+//
+// Autosave, exit save and section completion can overlap. Mongoose rejects
+// the later write with a VersionError, so reload and apply it again.
 export const patchTestProgress = async (req, res) => {
-  try {
-    const { sectionId, questionIndex, answers, completedSectionIds, timeRemainingSeconds } = req.body;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await saveTestProgress(req, res);
+    } catch (err) {
+      if (err?.name === "VersionError" && attempt < 4) continue;
+      return res.status(500).json({
+        success: false,
+        msg: err.message || "Failed to save progress",
+      });
+    }
+  }
+};
+
+const saveTestProgress = async (req, res) => {
+    const { sectionId, questionIndex, answers, completedSectionIds, timeRemainingSeconds } = req.body || {};
+    if (
+      (sectionId !== undefined && !Number.isFinite(Number(sectionId))) ||
+      (questionIndex !== undefined && !Number.isFinite(Number(questionIndex))) ||
+      (answers !== undefined &&
+        (!answers || typeof answers !== "object" || Array.isArray(answers)))
+    ) {
+      return res.status(400).json({ success: false, msg: "Invalid progress data" });
+    }
     const now = new Date();
 
     // Duration tracking needs read-modify-write semantics (set startedAt
@@ -1669,9 +1660,12 @@ export const patchTestProgress = async (req, res) => {
     );
     let nextCompleted = previouslyCompleted;
     if (Array.isArray(completedSectionIds)) {
-      nextCompleted = new Set(
-        completedSectionIds.map((n) => Number(n)).filter(Boolean)
-      );
+      // Only ever add: a late autosave carrying the older list must not
+      // un-complete a section. Resets happen on select, purchase and submit.
+      nextCompleted = new Set([
+        ...previouslyCompleted,
+        ...completedSectionIds.map((n) => Number(n)).filter(Boolean),
+      ]);
       user.testProgress.completedSectionIds = [...nextCompleted];
     }
 
@@ -1725,9 +1719,6 @@ export const patchTestProgress = async (req, res) => {
 
     await user.save();
     return res.status(200).json({ success: true, data: { ok: true } });
-  } catch (err) {
-    res.status(500).json({ success: false, msg: err.message || "Failed to save progress" });
-  }
 };
 
 // POST /api/v1/user/test-submit
@@ -1744,6 +1735,16 @@ export const postTestSubmit = async (req, res) => {
     }
     const pkg = getSelectedPackage(cfg, user);
     if (!pkg) return res.status(400).json({ success: false, msg: "No purchased package selected" });
+    // Same rule as selectPackage: one attempt under review at a time.
+    if (
+      getLatestPackageReport(user, pkg.id, getPackageLookup(cfg))?.publication
+        ?.status === RESULT_PUBLICATION_STATUS.PENDING_APPROVAL
+    ) {
+      return res.status(409).json({
+        success: false,
+        msg: "Your latest result for this package is still pending approval.",
+      });
+    }
     const sections = getEnabledSections(pkg);
     const completedSet = new Set(
       Array.isArray(user.testProgress?.completedSectionIds)
@@ -1883,7 +1884,7 @@ export const postTestSubmit = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        resultProfile: user.resultProfile,
+        // Never the scored profile: results stay hidden until approved.
         resultStatus: user.resultPublication.status,
         reportId:
           user.assessmentReports?.[user.assessmentReports.length - 1]?._id || "",

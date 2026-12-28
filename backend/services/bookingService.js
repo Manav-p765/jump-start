@@ -73,8 +73,20 @@ export const confirmBookingPaid = async ({
   // The reservation may have lapsed while the student was inside the
   // Razorpay modal. Money has moved, so the default is to honour it — but
   // only if nobody else took the slot in the meantime.
-  const holder = await findActiveHolder(booking.slotStart, now);
-  if (holder && String(holder._id) !== String(booking._id)) {
+  //
+  // Another student's LAPSED hold is no longer a claim but still occupies
+  // the unique index, so release it first or the save below would fail.
+  await Booking.updateMany(
+    {
+      _id: { $ne: booking._id },
+      slotStart: booking.slotStart,
+      status: "reserved",
+      reservationExpiresAt: { $lte: now },
+    },
+    { $set: { status: "expired", activeSlotKey: null } }
+  );
+
+  const markConflict = async (holder) => {
     booking.status = "expired";
     booking.activeSlotKey = null;
     booking.razorpayPaymentId = razorpayPaymentId || booking.razorpayPaymentId;
@@ -90,10 +102,15 @@ export const confirmBookingPaid = async ({
       slotStart: booking.slotStart?.toISOString?.(),
       razorpayOrderId: booking.razorpayOrderId,
       razorpayPaymentId,
-      takenBy: String(holder._id),
+      takenBy: holder ? String(holder._id) : "unknown",
     });
 
     return { ok: false, reason: "conflict", booking, holder };
+  };
+
+  const holder = await findActiveHolder(booking.slotStart, now);
+  if (holder && String(holder._id) !== String(booking._id)) {
+    return markConflict(holder);
   }
 
   // Free (or still ours) — take it.
@@ -101,7 +118,13 @@ export const confirmBookingPaid = async ({
   booking.activeSlotKey = booking.slotStart.toISOString();
   booking.razorpayPaymentId = razorpayPaymentId || booking.razorpayPaymentId;
   booking.failureReason = null;
-  await booking.save();
+  try {
+    await booking.save();
+  } catch (err) {
+    // Someone reserved the slot between the check above and this save.
+    if (!isDuplicateSlotError(err)) throw err;
+    return markConflict(await findActiveHolder(booking.slotStart, now));
+  }
 
   return { ok: true, alreadyBooked: false, booking };
 };

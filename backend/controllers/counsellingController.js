@@ -307,7 +307,7 @@ export const verifyBookingPayment = async (req, res) => {
   } = req.body || {};
 
   try {
-    if (!orderId || !paymentId || !signature) {
+    if (![orderId, paymentId, signature].every((v) => typeof v === "string" && v)) {
       return res.status(400).json({
         success: false,
         msg: "razorpay_order_id, razorpay_payment_id and razorpay_signature are required",

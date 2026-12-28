@@ -1,4 +1,6 @@
+import mongoose from "mongoose";
 import User from "../models/User.js";
+import Booking from "../models/Booking.js";
 import AssessmentConfig from "../models/AssessmentConfig.js";
 import Coupon, { FULL_DISCOUNT_MSG } from "../models/Coupon.js";
 import Payment from "../models/Payment.js";
@@ -911,12 +913,21 @@ export const patchAdminUser = async (req, res) => {
   try {
     const { userId } = req.params;
     const { name, mobile, subscription, status } = req.body || {};
+    if (!mongoose.isValidObjectId(userId)) {
+      return res.status(404).json({ success: false, msg: "User not found" });
+    }
+    if (name !== undefined && !String(name).trim()) {
+      return res.status(400).json({ success: false, msg: "Name is required" });
+    }
+    if (subscription !== undefined && !["Basic", "Standard", "Premium"].includes(subscription)) {
+      return res.status(400).json({ success: false, msg: "Invalid subscription" });
+    }
     const update = {};
     if (name !== undefined) update.name = String(name).trim();
     if (mobile !== undefined) update.mobile = String(mobile).trim();
     if (subscription !== undefined) update.subscription = subscription;
     if (status !== undefined) update.isSuspended = String(status) === "Suspended";
-    const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: "admin" } }, { $set: update }, { new: true })
+    const user = await User.findOneAndUpdate({ _id: userId, role: { $ne: "admin" } }, { $set: update }, { new: true, runValidators: true })
       .select(
         "name email mobile testsCompleted subscription lastLoginAt isSuspended selectedPackageId jumpstartId"
       )
@@ -1240,6 +1251,7 @@ export const approveAdminResult = async (req, res) => {
       return res.status(400).json({
         success: false,
         error: "MANUAL_REVIEW_PENDING",
+        msg: "Complete manual review of flagged questions before approving this report.",
         message:
           "Complete manual review of flagged questions before approving this report.",
       });
@@ -1683,10 +1695,11 @@ export const finalizeManualReview = async (req, res) => {
 // GET /api/v1/admin/analytics
 export const getAdminAnalytics = async (req, res) => {
   try {
-    const [users, cfg, ledgerByOrderId] = await Promise.all([
+    const [users, cfg, ledgerByOrderId, counselledUserIds] = await Promise.all([
       User.find({ role: { $ne: "admin" } }).lean(),
       AssessmentConfig.getOrCreateDefault(),
       loadLedgerByOrderId(),
+      Booking.distinct("userId", { status: "booked" }),
     ]);
     const packageMap = getConfigLookup(cfg);
     const payments = buildPayments(users, packageMap, ledgerByOrderId);
@@ -1695,7 +1708,7 @@ export const getAdminAnalytics = async (req, res) => {
     const started = users.filter((u) => Object.keys(u.testProgress?.answers || {}).length > 0).length;
     const completed = users.filter((u) => Number(u.testsCompleted || 0) > 0).length;
     const paid = users.filter((u) => (u.purchasedPackages || []).length > 0).length;
-    const counselling = users.filter((u) => Number(u.counsellingSessions || 0) > 0).length;
+    const counselling = counselledUserIds.length;
 
     const completionByPackage = (cfg.packages || []).map((p) => {
       const buyers = users.filter((u) => (u.purchasedPackages || []).includes(p.id));

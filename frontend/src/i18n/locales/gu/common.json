@@ -110,7 +110,23 @@
     "signupBenefitPurchased": "ખરીદેલા ટેસ્ટ અને પ્રગતિ ટ્રેકિંગ ખોલો.",
     "signupBenefitAnswers": "મૂલ્યાંકન દરમિયાન આપમેળે જવાબ સચવાય.",
     "signupBenefitResults": "પરિણામો, કરિયર મેચ અને કાઉન્સેલિંગ સહાય ઍક્સેસ કરો.",
-    "loginShort": "લોગ ઇન"
+    "loginShort": "લોગ ઇન",
+    "orSignupWithEmail": "અથવા તમારા ઇમેઇલથી સાઇન અપ કરો",
+    "accountReady": "તમારું એકાઉન્ટ તૈયાર છે. તમે {{email}} થી સાઇન ઇન છો. આગલી વખતે સાઇન ઇન કરવા આ જ ઇમેઇલ વાપરો.",
+    "resetTitle": "તમારો પાસવર્ડ રીસેટ કરો",
+    "resetIntro": "તમારા એકાઉન્ટનો ઇમેઇલ લખો, અમે નવો પાસવર્ડ બનાવવાની લિંક મોકલીશું.",
+    "resetSend": "રીસેટ લિંક મોકલો",
+    "resetSending": "મોકલી રહ્યા છીએ...",
+    "resetSent": "જો {{email}} થી એકાઉન્ટ હશે, તો રીસેટ લિંક મોકલવામાં આવશે. લિંક 1 કલાક સુધી ચાલશે. Spam અને Promotions પણ તપાસો.",
+    "resetNewTitle": "નવો પાસવર્ડ બનાવો",
+    "resetNewIntro": "પાસવર્ડ સેવ થયા પછી તમે સાઇન ઇન થઈ જશો.",
+    "resetSave": "પાસવર્ડ સેવ કરો",
+    "resetSaving": "સેવ થઈ રહ્યું છે...",
+    "resetMismatch": "પાસવર્ડ મેળ ખાતા નથી",
+    "resetNoToken": "આ રીસેટ લિંક અધૂરી છે. કૃપા કરીને નવી લિંક મંગાવો.",
+    "resetRequestNew": "નવી લિંક મંગાવો",
+    "resetFailed": "આ વિનંતી પૂરી થઈ શકી નહીં. કૃપા કરીને ફરી પ્રયાસ કરો.",
+    "backToSignIn": "સાઇન ઇન પર પાછા જાઓ"
   },
   "home": {
     "heroBadge": "કરિયર મૂલ્યાંકન પ્લેટફોર્મ",
@@ -525,7 +541,8 @@
     "schoolNameLabel": "શાળાનું નામ",
     "schoolLocationLabel": "શાળાનું સ્થાન",
     "addressLabel": "રહેણાંક સરનામું",
-    "cancel": "રદ કરો"
+    "cancel": "રદ કરો",
+    "currentPasswordLabel": "હાલનો પાસવર્ડ (ઇમેઇલ બદલવા માટે જરૂરી)"
   },
   "profileExtra": {
     "paymentHistoryTitle": "ચુકવણી ઇતિહાસ",
@@ -731,7 +748,13 @@
     "tableActions": "ક્રિયાઓ",
     "copyOrderTitle": "ઑર્ડર ID કૉપિ કરો",
     "copyIdButton": "ID કૉપિ",
-    "noTransactions": "કોઈ ટ્રાન્ઝેક્શન મળ્યું નથી."
+    "noTransactions": "કોઈ ટ્રાન્ઝેક્શન મળ્યું નથી.",
+    "statusPaid": "ચૂકવેલ",
+    "statusRefunded": "રિફંડ થયું",
+    "statusRefundedAccessRemoved": "રિફંડ થયું – ઍક્સેસ દૂર કર્યું",
+    "statusRefundProcessing": "રિફંડ પ્રક્રિયામાં છે",
+    "statusRefundFailed": "રિફંડ નિષ્ફળ",
+    "refundedLine": "−{{amount}} {{date}} ના રોજ રિફંડ"
   },
   "publishedResults": {
     "heading": "પ્રકાશિત પરિણામ",
@@ -1227,5 +1250,23 @@
     "reload": "પેજ ફરીથી લોડ કરો",
     "errorTitle": "કંઈક ખોટું થયું",
     "errorBody": "કૃપા કરીને પેજ ફરીથી લોડ કરો. જો આવું વારંવાર થાય, તો connect@jumpstride.in પર સંપર્ક કરો."
+  },
+  "myPayments": {
+    "title": "મારી ચુકવણીઓ",
+    "subtitle": "તમારી ખરીદીઓ અને રસીદો",
+    "empty": "હજી સુધી કોઈ ચુકવણી નથી",
+    "emptyHelper": "ટેસ્ટ પેકેજની ચુકવણીઓ અહીં દેખાશે.",
+    "loadFailed": "તમારી ચુકવણીઓ લોડ થઈ શકી નહીં.",
+    "method": "ચુકવણીની રીત",
+    "receiptNo": "રસીદ નં.",
+    "receiptPending": "તૈયાર થઈ રહી છે",
+    "downloadReceipt": "રસીદ ડાઉનલોડ કરો",
+    "downloading": "ડાઉનલોડ થઈ રહ્યું છે…",
+    "statusPaid": "ચૂકવેલ",
+    "statusRefunded": "રિફંડ થયું",
+    "statusRefundProcessing": "રિફંડ પ્રક્રિયામાં છે",
+    "refundedOn": "{{date}} ના રોજ રિફંડ થયું",
+    "partialRefundOn": "{{date}} ના રોજ {{amount}} રિફંડ થયું",
+    "refundContact": "રિફંડ માટે <email>{{email}}</email> પર સંપર્ક કરો અથવા <phone>{{phone}}</phone> પર કૉલ કરો."
   }
 }

@@ -625,13 +625,28 @@ export const postSyncSectionFromGoogleSheet = async (req, res) => {
     const { csvUrl } = req.body || {};
     if (!csvUrl) return res.status(400).json({ success: false, msg: "csvUrl is required" });
 
+    // The server fetches this URL, so only Google Sheets is allowed; anything
+    // else could reach internal services.
+    let sheetUrl;
+    try {
+      sheetUrl = new URL(String(csvUrl));
+    } catch {
+      sheetUrl = null;
+    }
+    if (sheetUrl?.protocol !== "https:" || sheetUrl.hostname !== "docs.google.com") {
+      return res.status(400).json({
+        success: false,
+        msg: "csvUrl must be a https://docs.google.com link",
+      });
+    }
+
     const cfg = await getCfg();
     const pkg = findPackage(cfg, req.params.packageId);
     if (!pkg) return res.status(404).json({ success: false, msg: "Package not found" });
     const section = (pkg.sections || []).find((s) => s.sectionId === sectionId);
     if (!section) return res.status(404).json({ success: false, msg: "Section not found" });
 
-    const response = await fetch(csvUrl);
+    const response = await fetch(sheetUrl);
     if (!response.ok) return res.status(400).json({ success: false, msg: `Failed to fetch CSV (${response.status})` });
     const raw = await response.text();
     const rows = parseCsv(raw);

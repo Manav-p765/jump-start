@@ -49,8 +49,23 @@ export const loginAccountLimiter = createRateLimiter({
   message: "Too many sign-in attempts for this account. Please wait 15 minutes and try again.",
 });
 export const loginIpLimiter = createRateLimiter({ windowMs: FIFTEEN_MIN, max: 100 });
-export const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 20 });
+// A whole class can sign up from one school IP within the hour.
+export const registerLimiter = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 100 });
 export const socialLoginLimiter = createRateLimiter({ windowMs: FIFTEEN_MIN, max: 60 });
+// Per IP, and per target email so one inbox cannot be flooded from many IPs.
+export const forgotPasswordIpLimiter = createRateLimiter({ windowMs: FIFTEEN_MIN, max: 20 });
+export const forgotPasswordEmailLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  key: normalisedEmail,
+});
+export const resetPasswordLimiter = createRateLimiter({ windowMs: FIFTEEN_MIN, max: 20 });
+// Each call creates a Razorpay order, and /reserve also holds a slot.
+export const orderLimiter = createRateLimiter({
+  windowMs: FIFTEEN_MIN,
+  max: 15,
+  key: (req) => String(req.user?._id || req.ip),
+});
 export const couponLimiter = createRateLimiter({
   windowMs: FIFTEEN_MIN,
   max: 20,
