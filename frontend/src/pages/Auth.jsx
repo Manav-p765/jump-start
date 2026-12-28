@@ -31,8 +31,11 @@ const SIGNUP_BENEFIT_KEYS = [
   "auth.signupBenefitResults",
 ];
 
-const getPostLoginDestination = (authResponse) =>
-  authResponse?.data?.user?.role === "admin" ? "/admin/dashboard" : "/dashboard";
+// Only the booking page asks to come back; `from` never leaves this site.
+const getPostLoginDestination = (authResponse, from) => {
+  if (authResponse?.data?.user?.role === "admin") return "/admin/dashboard";
+  return from === "/bookcounselling" ? from : "/dashboard";
+};
 
 /* ── component ───────────────────────────────────────── */
 
@@ -82,7 +85,7 @@ export default function Auth() {
     try {
       const idToken = response.credential;
       const authResponse = await loginWithGoogle(idToken);
-      navigate(getPostLoginDestination(authResponse), { replace: true });
+      navigate(getPostLoginDestination(authResponse, location.state?.from), { replace: true });
     } catch (err) {
       console.error("Google Auth Error:", err);
       setError(err.message || t("auth.googleLoginError"));
@@ -146,7 +149,7 @@ export default function Auth() {
     setLoading(true);
     try {
       const authResponse = await login({ email, password });
-      navigate(getPostLoginDestination(authResponse), { replace: true });
+      navigate(getPostLoginDestination(authResponse, location.state?.from), { replace: true });
     } catch (err) {
       setError(err.message || t("auth.invalidCredentials"));
     } finally {

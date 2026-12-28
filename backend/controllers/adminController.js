@@ -2,6 +2,8 @@ import mongoose from "mongoose";
 import User from "../models/User.js";
 import Booking from "../models/Booking.js";
 import AssessmentConfig from "../models/AssessmentConfig.js";
+import { dateLabel, istInstant, timeLabel } from "../config/counselling.js";
+import { sendEmail } from "../services/emailService.js";
 import Coupon, { FULL_DISCOUNT_MSG } from "../models/Coupon.js";
 import Payment from "../models/Payment.js";
 import WebVital, { METRIC_NAMES } from "../models/WebVital.js";
@@ -670,14 +672,11 @@ const getUserByReportId = async ({
   return { user, isLegacyFallback: true };
 };
 
-// "needs_action": paid, but another student got the slot first, and nobody
-// has refunded it yet. Someone has to rebook or refund by hand.
+// "needs_time": paid, and the team still has to set a time.
 const bookingState = (b, now = Date.now()) => {
   if (b.status === "cancelled") return "cancelled";
-  if (b.status === "booked") {
-    return toTimestamp(b.slotStart) > now ? "upcoming" : "past";
-  }
-  return "needs_action";
+  if (!b.slotLabel) return "needs_time";
+  return toTimestamp(b.slotStart) > now ? "upcoming" : "past";
 };
 
 // Paid bookings only: an unpaid hold just lapses.
@@ -692,22 +691,19 @@ const buildAdminNotifications = (users, cfg, bookings = [], limit = 12) => {
 
   const notifications = [
     ...bookings
-      .filter((b) => b.conflictedAt || b.status === "booked")
-      .map((b) => {
-        const name = nameById.get(String(b.userId)) || "A student";
-        const slot = `${b.slotDate} ${b.slotLabel}`;
-        const needsAction = bookingState(b) === "needs_action";
-        return createAdminNotification({
-          id: `booking-${needsAction ? "conflict" : "booked"}-${String(b._id)}`,
+      .filter((b) => b.status === "booked")
+      .map((b) =>
+        createAdminNotification({
+          id: `booking-${String(b._id)}`,
           type: "payment",
-          title: needsAction ? "Booking Needs Action" : "Counselling Booked",
-          message: needsAction
-            ? `${name} paid for ${slot}, but the slot was taken. Rebook or refund.`
-            : `${name} booked counselling on ${slot}.`,
-          eventAt: needsAction ? b.conflictedAt : b.reservedAt,
+          title: "Counselling Booked",
+          message: `${nameById.get(String(b.userId)) || "A student"} booked counselling for ${b.slotDate}.${
+            b.slotLabel ? "" : " Set a time."
+          }`,
+          eventAt: b.reservedAt,
           link: "/admin/bookings",
-        });
-      }),
+        })
+      ),
     ...users.map((user) =>
       createAdminNotification({
         id: `registration-${String(user._id)}`,
@@ -859,6 +855,76 @@ export const getAdminDashboard = async (req, res) => {
   }
 };
 
+const toBookingRow = (b) => {
+  const refunded = refundedPaise(b);
+  return {
+    id: String(b._id),
+    // Null once the account is deleted; the booking is kept.
+    name: b.userId?.name || "Deleted account",
+    email: b.userId?.email || "",
+    phone: b.userId?.mobile || "",
+    jumpstartId: b.userId?.jumpstartId || "",
+    slotDate: b.slotDate,
+    slotLabel: b.slotLabel,
+    durationMinutes: b.durationMinutes,
+    sessionType: b.sessionType || "video",
+    amountLabel: fmtCurrency(Number(b.amount || 0) / 100),
+    refundedLabel: refunded > 0 ? fmtCurrency(refunded / 100) : "",
+    paymentId: b.razorpayPaymentId || "",
+    state: bookingState(b),
+  };
+};
+
+// PATCH /api/v1/admin/bookings/:id/time   Body: { time: "15:00" } (IST)
+// Sets or changes the time and emails it to the student.
+export const setBookingTime = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const booking = mongoose.isValidObjectId(id)
+      ? await Booking.findOne({ _id: id, status: "booked" }).populate(
+          "userId",
+          "name email mobile jumpstartId"
+        )
+      : null;
+    if (!booking) return res.status(404).json({ success: false, msg: "Booking not found" });
+
+    const { time } = req.body || {};
+    const slotStart = typeof time === "string" ? istInstant(booking.slotDate, time) : null;
+    if (!slotStart || slotStart <= new Date()) {
+      return res.status(400).json({ success: false, msg: "Enter a time that has not passed yet." });
+    }
+
+    booking.slotStart = slotStart;
+    booking.slotLabel = timeLabel(time);
+    await booking.save();
+
+    // The page says whether the student was told, so this one is awaited.
+    let emailed = false;
+    if (booking.userId?.email) {
+      try {
+        const sent = await sendEmail({
+          to: booking.userId.email,
+          name: booking.userId.name,
+          subject: "Your counselling session time",
+          heading: "Your session time",
+          message:
+            `Your ${booking.durationMinutes}-minute counselling session is on ${dateLabel(booking.slotDate)} at ${booking.slotLabel} (India time).\n\n` +
+            "If this time does not work for you, reply to this email.",
+          ctaText: "Go to my dashboard",
+          ctaUrl: "/dashboard",
+          idempotencyKey: `booking-time-${booking._id}-${booking.updatedAt.getTime()}`,
+        });
+        emailed = !sent.skipped;
+      } catch (err) {
+        console.error(err.message);
+      }
+    }
+    return res.status(200).json({ success: true, data: { emailed, row: toBookingRow(booking) } });
+  } catch (err) {
+    return res.status(500).json({ success: false, msg: err.message || "Failed to set the time" });
+  }
+};
+
 // GET /api/v1/admin/bookings
 export const getAdminBookings = async (req, res) => {
   try {
@@ -867,30 +933,10 @@ export const getAdminBookings = async (req, res) => {
       .populate("userId", "name email mobile jumpstartId")
       .lean();
 
-    const rows = bookings.map((b) => {
-      const refunded = refundedPaise(b);
-      return {
-        id: String(b._id),
-        // Null once the account is deleted; the booking is kept.
-        name: b.userId?.name || "Deleted account",
-        email: b.userId?.email || "",
-        phone: b.userId?.mobile || "",
-        jumpstartId: b.userId?.jumpstartId || "",
-        slotStart: b.slotStart,
-        slotDate: b.slotDate,
-        slotLabel: b.slotLabel,
-        durationMinutes: b.durationMinutes,
-        sessionType: b.sessionType || "video",
-        amountLabel: fmtCurrency(Number(b.amount || 0) / 100),
-        refundedLabel: refunded > 0 ? fmtCurrency(refunded / 100) : "",
-        paymentId: b.razorpayPaymentId || "",
-        state: bookingState(b),
-      };
-    });
-    // Rows someone must act on first, then newest session first.
-    rows.sort(
-      (a, b) => (b.state === "needs_action") - (a.state === "needs_action")
-    );
+    const rows = bookings.map(toBookingRow);
+    // Rows someone must act on first (nearest date first), then newest first.
+    const waiting = rows.filter((r) => r.state === "needs_time").reverse();
+    rows.splice(0, rows.length, ...waiting, ...rows.filter((r) => r.state !== "needs_time"));
     return res.status(200).json({ success: true, data: { rows } });
   } catch (err) {
     return res.status(500).json({ success: false, msg: err.message || "Failed to load bookings" });

@@ -249,7 +249,7 @@ const toPublicSupportPages = (cfg) =>
 const toPublicCounselling = (cfg) => ({
   fee: Number(cfg?.counselling?.fee ?? 0),
   currency: "INR",
-  durationMinutes: Number(cfg?.counselling?.durationMinutes ?? 50),
+  durationMinutes: Number(cfg?.counselling?.durationMinutes ?? 45),
   active: cfg?.counselling?.active !== false,
 });
 

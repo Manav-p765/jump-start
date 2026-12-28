@@ -31,7 +31,7 @@ import { hasProgress, switchSelectedPackage } from "./progressService.js";
 const selectIfIdle = async (userId, packageId) => {
   try {
     const user = await User.findById(userId).select(
-      "jumpstartId selectedPackageId purchasedPackages testProgress testsInProgress savedProgress"
+      "__v jumpstartId selectedPackageId purchasedPackages testProgress testsInProgress savedProgress"
     );
     const busy =
       user.purchasedPackages.includes(user.selectedPackageId) &&

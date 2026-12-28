@@ -1,154 +1,60 @@
 // Booking lifecycle helpers shared by the counselling controller and the
-// Razorpay webhook.
-//
-// Lives in its own module for the same reason entitlementService does: two
-// callers reach the same transition from different directions (the browser
-// coming back through /verify, and Razorpay's webhook arriving with no
-// session), and whichever lands second must be a clean no-op.
+// Razorpay webhook. Both can confirm the same payment, in either order, so
+// every transition here is safe to repeat.
 import Booking from "../models/Booking.js";
+import User from "../models/User.js";
+import { dateLabel } from "../config/counselling.js";
+import { sendEmailInBackground } from "./emailService.js";
 
 /**
- * Release any lapsed reservation holding `slotStart`.
+ * Confirm a paid booking and email the student once.
  *
- * The lazy sweep. A TTL index is deliberately not used: it deletes the
- * document, which loses the audit trail of an abandoned checkout, and its
- * ~60s sweep granularity would leave a slot falsely blocked for up to a
- * minute after it should have freed.
- *
- * Availability (§ getAvailability) does not depend on this having run — it
- * filters expired reservations out at read time — so this is purely about
- * clearing the unique index before an insert attempt.
- *
- * @returns {Promise<number>} how many reservations were released
+ * Returns { ok: true, alreadyBooked, booking } or { ok: false, reason }.
  */
-export const sweepExpiredReservations = async (slotStart, now = new Date()) => {
-  const res = await Booking.updateMany(
-    {
-      slotStart,
-      status: "reserved",
-      reservationExpiresAt: { $lt: now },
-    },
-    { $set: { status: "expired", activeSlotKey: null } }
-  );
-  return res.modifiedCount || 0;
-};
-
-/** Is some OTHER booking currently holding this slot? */
-export const findActiveHolder = async (slotStart, now = new Date()) =>
-  Booking.findOne({
-    slotStart,
-    activeSlotKey: { $type: "string" },
-    $or: [
-      { status: "booked" },
-      { status: "reserved", reservationExpiresAt: { $gt: now } },
-    ],
-  });
-
-/**
- * Confirm a paid booking. Idempotent on razorpayPaymentId, mirroring
- * grantPackageEntitlement — /verify and the webhook both call this and the
- * second caller does nothing.
- *
- * Returns one of:
- *   { ok: true,  alreadyBooked: bool, booking }  — slot is theirs
- *   { ok: false, reason: "not_found" }
- *   { ok: false, reason: "conflict", booking, holder } — someone else has it
- */
-export const confirmBookingPaid = async ({
-  booking,
-  razorpayPaymentId,
-  now = new Date(),
-}) => {
+export const confirmBookingPaid = async ({ booking, razorpayPaymentId }) => {
   if (!booking) return { ok: false, reason: "not_found" };
 
-  // Already done — either by the other caller, or by a webhook retry.
-  if (booking.status === "booked") {
-    return { ok: true, alreadyBooked: true, booking };
-  }
-
-  if (booking.status === "cancelled") {
-    return { ok: false, reason: "cancelled", booking };
-  }
-
-  // The reservation may have lapsed while the student was inside the
-  // Razorpay modal. Money has moved, so the default is to honour it — but
-  // only if nobody else took the slot in the meantime.
-  //
-  // Another student's LAPSED hold is no longer a claim but still occupies
-  // the unique index, so release it first or the save below would fail.
-  await Booking.updateMany(
-    {
-      _id: { $ne: booking._id },
-      slotStart: booking.slotStart,
-      status: "reserved",
-      reservationExpiresAt: { $lte: now },
-    },
-    { $set: { status: "expired", activeSlotKey: null } }
+  // One conditional write, so only one of /verify and the webhook wins.
+  const confirmed = await Booking.findOneAndUpdate(
+    { _id: booking._id, status: { $nin: ["booked", "cancelled"] } },
+    { $set: { status: "booked", razorpayPaymentId, failureReason: null } },
+    { returnDocument: "after" }
   );
+  if (!confirmed) {
+    const current = await Booking.findById(booking._id);
+    return current?.status === "booked"
+      ? { ok: true, alreadyBooked: true, booking: current }
+      : { ok: false, reason: "cancelled", booking: current };
+  }
 
-  const markConflict = async (holder) => {
-    booking.status = "expired";
-    booking.activeSlotKey = null;
-    booking.razorpayPaymentId = razorpayPaymentId || booking.razorpayPaymentId;
-    booking.conflictedAt = now;
-    booking.failureReason = "slot_taken_before_payment_confirmed";
-    await booking.save();
-
-    // Loud on purpose: this is a paid session with no slot, and someone has
-    // to refund or rebook it by hand.
-    console.error("[counselling] PAID BUT SLOT TAKEN — manual action needed", {
-      bookingId: String(booking._id),
-      userId: String(booking.userId),
-      slotStart: booking.slotStart?.toISOString?.(),
-      razorpayOrderId: booking.razorpayOrderId,
-      razorpayPaymentId,
-      takenBy: holder ? String(holder._id) : "unknown",
+  const user = await User.findById(confirmed.userId).select("name email").lean();
+  if (user?.email) {
+    sendEmailInBackground({
+      to: user.email,
+      name: user.name,
+      subject: "Your counselling booking is confirmed",
+      heading: "Booking confirmed",
+      message:
+        `We received your payment for a ${confirmed.durationMinutes}-minute counselling session on ${dateLabel(confirmed.slotDate)}.\n\n` +
+        "Our team will email you the time of your session.",
+      ctaText: "Go to my dashboard",
+      ctaUrl: "/dashboard",
+      idempotencyKey: `booking-${confirmed._id}`,
     });
-
-    return { ok: false, reason: "conflict", booking, holder };
-  };
-
-  const holder = await findActiveHolder(booking.slotStart, now);
-  if (holder && String(holder._id) !== String(booking._id)) {
-    return markConflict(holder);
   }
-
-  // Free (or still ours) — take it.
-  booking.status = "booked";
-  booking.activeSlotKey = booking.slotStart.toISOString();
-  booking.razorpayPaymentId = razorpayPaymentId || booking.razorpayPaymentId;
-  booking.failureReason = null;
-  try {
-    await booking.save();
-  } catch (err) {
-    // Someone reserved the slot between the check above and this save.
-    if (!isDuplicateSlotError(err)) throw err;
-    return markConflict(await findActiveHolder(booking.slotStart, now));
-  }
-
-  return { ok: true, alreadyBooked: false, booking };
+  return { ok: true, alreadyBooked: false, booking: confirmed };
 };
 
 /**
- * Cancel a booking after a FULL refund and free its slot. Idempotent: the
- * write only matches a booking that is not cancelled yet, so a resent or
- * late refund event changes nothing. A cancelled booking also stays
- * cancelled when a late payment.captured arrives (confirmBookingPaid
- * refuses "cancelled").
+ * Cancel a booking after a FULL refund. Idempotent, and a cancelled booking
+ * stays cancelled when a late payment.captured arrives.
  *
  * @returns {Promise<boolean>} true when this call cancelled it
  */
 export const cancelBookingForRefund = async (bookingId, now = new Date()) => {
   const res = await Booking.updateOne(
     { _id: bookingId, status: { $ne: "cancelled" } },
-    {
-      $set: {
-        status: "cancelled",
-        activeSlotKey: null,
-        cancelledAt: now,
-        cancelReason: "refunded",
-      },
-    }
+    { $set: { status: "cancelled", cancelledAt: now, cancelReason: "refunded" } }
   );
   return res.modifiedCount === 1;
 };
@@ -162,9 +68,3 @@ export const noteBookingEvent = (booking, eventName) => {
     booking.webhookEventsSeen.push(eventName);
   }
 };
-
-/** True when a Mongo write failed the unique-slot index. */
-export const isDuplicateSlotError = (err) =>
-  Boolean(err) &&
-  (err.code === 11000 || err.code === 11001) &&
-  String(err.message || "").includes("activeSlotKey");

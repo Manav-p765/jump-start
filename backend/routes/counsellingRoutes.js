@@ -8,14 +8,14 @@ import express from "express";
 import { protect } from "../middleware/auth.js";
 import { orderLimiter } from "../middleware/rateLimit.js";
 import {
-  getAvailability,
+  getCounsellingInfo,
   reserveSlot,
   verifyBookingPayment,
 } from "../controllers/counsellingController.js";
 
 const router = express.Router();
 
-router.get("/availability", protect, getAvailability);
+router.get("/info", getCounsellingInfo);
 router.post("/reserve", protect, orderLimiter, reserveSlot);
 router.post("/verify", protect, verifyBookingPayment);
 

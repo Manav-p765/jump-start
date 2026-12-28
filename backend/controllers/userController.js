@@ -1598,7 +1598,7 @@ export const patchTestProgress = async (req, res) => {
     try {
       return await saveTestProgress(req, res);
     } catch (err) {
-      if (err?.name === "VersionError" && attempt < 4) continue;
+      if (err?.name === "VersionError" && attempt < 8) continue;
       return res.status(500).json({
         success: false,
         msg: err.message || "Failed to save progress",
@@ -1626,7 +1626,7 @@ const saveTestProgress = async (req, res) => {
     // resolves in a single round-trip.
     // jumpstartId is selected so the save below never looks like a user
     // without an ID (the User pre-save hook also guards against that).
-    const user = await User.findById(req.user.id).select("jumpstartId testProgress testsInProgress selectedPackageId purchasedPackages");
+    const user = await User.findById(req.user.id).select("__v jumpstartId testProgress testsInProgress selectedPackageId purchasedPackages");
     if (!user) {
       return res.status(404).json({ success: false, msg: "User not found" });
     }
@@ -1717,6 +1717,9 @@ const saveTestProgress = async (req, res) => {
       nextCompleted.size > 0;
     if (hasStarted) user.testsInProgress = 1;
 
+    // The whole testProgress is written back, so refuse (VersionError, then
+    // retry above) if another save landed since it was read.
+    user.increment();
     await user.save();
     return res.status(200).json({ success: true, data: { ok: true } });
 };
@@ -1871,6 +1874,7 @@ export const postTestSubmit = async (req, res) => {
     user.testsInProgress = 0;
     user.testProgress = createEmptyTestProgress();
     syncLegacyStateFromReports(user);
+    user.increment();
     await user.save();
     return res.status(200).json({
       success: true,

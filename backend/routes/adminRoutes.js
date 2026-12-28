@@ -8,6 +8,7 @@ import {
   deleteAdminUser,
   getAdminPayments,
   getAdminBookings,
+  setBookingTime,
   getAdminSubmissions,
   getAdminSubmissionDetail,
   getAdminResults,
@@ -37,6 +38,7 @@ router.patch("/users/:userId", patchAdminUser);
 router.delete("/users/:userId", deleteAdminUser);
 router.get("/payments", getAdminPayments);
 router.get("/bookings", getAdminBookings);
+router.patch("/bookings/:id/time", setBookingTime);
 // PDF receipt for any captured payment (:id = Payment._id, from the row).
 router.get("/payments/:id/receipt", getAdminPaymentReceipt);
 router.get("/submissions", getAdminSubmissions);

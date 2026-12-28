@@ -757,10 +757,8 @@ async function onPaymentFailed(event) {
     console.warn("[webhook] payment.failed missing order_id");
     return;
   }
-  // Counselling booking? Record the failure and stop. Deliberately does NOT
-  // release the slot: the reservation still has its 5-minute window, and a
-  // failed attempt is often followed by a successful retry on the same order
-  // (a mistyped UPI PIN). The lapse handles release on its own.
+  // Counselling booking? Record the failure and stop. A failed attempt is
+  // often followed by a successful retry on the same order.
   const failedBooking = await Booking.findOne({ razorpayOrderId: orderId });
   if (failedBooking) {
     noteBookingEvent(failedBooking, "payment.failed");
@@ -846,7 +844,7 @@ async function onRefund(event, eventName) {
     console.warn("[webhook] refund event missing order_id", eventName);
     return;
   }
-  // Counselling booking? A full refund cancels it and frees the slot; a
+  // Counselling booking? A full refund cancels it; a
   // partial one is recorded only.
   const refundedBooking = await Booking.findOne({ razorpayOrderId: orderId });
   if (refundedBooking) {

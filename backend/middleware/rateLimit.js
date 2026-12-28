@@ -60,7 +60,7 @@ export const forgotPasswordEmailLimiter = createRateLimiter({
   key: normalisedEmail,
 });
 export const resetPasswordLimiter = createRateLimiter({ windowMs: FIFTEEN_MIN, max: 20 });
-// Each call creates a Razorpay order, and /reserve also holds a slot.
+// Each call creates a Razorpay order.
 export const orderLimiter = createRateLimiter({
   windowMs: FIFTEEN_MIN,
   max: 15,

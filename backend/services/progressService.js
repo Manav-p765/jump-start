@@ -39,6 +39,8 @@ export const switchSelectedPackage = (user, packageId) => {
   }
   const restored = saved.find((row) => row.packageId === next)?.progress;
 
+  // Fail rather than overwrite an autosave that lands at the same moment.
+  user.increment();
   user.selectedPackageId = next;
   user.savedProgress = saved.filter((row) => row.packageId !== next);
   user.testProgress = restored || createEmptyTestProgress();

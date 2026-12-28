@@ -1,35 +1,8 @@
-// Booking model — one document per counselling slot reservation.
+// Booking model — one document per paid (or attempted) counselling session.
 //
-// Separate collection rather than an array on User (unlike purchaseHistory)
-// because the uniqueness constraint that makes slots exclusive is a
-// collection-level index, and an embedded array cannot carry one.
-//
-// SLOT REPRESENTATION
-// -------------------
-// `slotStart` is the single canonical key: the UTC instant the session
-// begins. Chosen over a (slotDate, slotTime) string pair because:
-//   - "is this slot in the past" is a direct comparison against now, with no
-//     parsing and no ambiguity;
-//   - the Phase 3 admin view wants date-range queries and chronological
-//     sort, which are native on a Date and awkward on strings;
-//   - one field cannot drift out of sync with itself. A pair can.
-// `slotLabel` and `slotDate` are denormalised DISPLAY snapshots — never
-// queried for uniqueness, never authoritative. config/counselling.js owns
-// the conversion in both directions.
-//
-// SLOT EXCLUSIVITY
-// ----------------
-// `activeSlotKey` holds the slot's ISO instant while this booking occupies
-// it, and is set to null the moment the booking stops occupying it
-// (expired / cancelled). The unique partial index below therefore contains
-// exactly the live holds.
-//
-// Why a nullable key rather than filtering the index on
-// `status: { $in: ["reserved", "booked"] }`: $in inside a
-// partialFilterExpression is not supported on every server version this
-// might be deployed against, whereas `$type` is supported universally.
-// Releasing a slot also becomes a single field write instead of depending on
-// the index re-evaluating a status transition.
+// The student picks a date. slotLabel stays empty until the team sets the
+// time in the admin; slotStart is the start of that IST day until then, and
+// the exact start of the session afterwards.
 import mongoose from "mongoose";
 
 const bookingSchema = new mongoose.Schema(
@@ -41,15 +14,9 @@ const bookingSchema = new mongoose.Schema(
       index: true,
     },
 
-    // --- Slot ---------------------------------------------------------
     slotStart: { type: Date, required: true, index: true },
-    // Display snapshots (IST wall clock), for the admin table and receipts.
-    slotDate: { type: String, default: "" }, // "YYYY-MM-DD"
-    slotLabel: { type: String, default: "" }, // "03:00 PM"
-
-    // Null unless this booking currently occupies the slot. See the note
-    // above — this is what the unique index keys on.
-    activeSlotKey: { type: String, default: null },
+    slotDate: { type: String, default: "" }, // "YYYY-MM-DD", IST
+    slotLabel: { type: String, default: "" }, // "03:00 PM"; "" = not set yet
 
     status: {
       type: String,
@@ -59,7 +26,6 @@ const bookingSchema = new mongoose.Schema(
     },
 
     reservedAt: { type: Date, default: Date.now },
-    reservationExpiresAt: { type: Date, required: true },
 
     // --- Gateway ------------------------------------------------------
     // orderId is assigned when the reservation is created; paymentId only
@@ -112,27 +78,8 @@ const bookingSchema = new mongoose.Schema(
     cancelReason: { type: String, default: null },
     webhookEventsSeen: { type: [String], default: [] },
     failureReason: { type: String, default: null },
-
-    // Set when a payment landed but the slot had already been taken by a
-    // different booking. Flags the row for manual refund / rebooking.
-    conflictedAt: { type: Date, default: null },
   },
   { timestamps: true }
 );
-
-// THE collision guard. One live hold per slot instant; expired and cancelled
-// rows carry activeSlotKey: null and are invisible to it, so they neither
-// block the slot nor lose their audit trail.
-bookingSchema.index(
-  { activeSlotKey: 1 },
-  {
-    unique: true,
-    partialFilterExpression: { activeSlotKey: { $type: "string" } },
-    name: "uniq_active_slot",
-  }
-);
-
-// Availability reads one IST day at a time.
-bookingSchema.index({ slotStart: 1, status: 1 });
 
 export default mongoose.model("Booking", bookingSchema);

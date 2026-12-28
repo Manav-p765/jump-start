@@ -1,11 +1,16 @@
-import React, { useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import vdIcon from "../assets/vd.svg";
 import cllIcon from "../assets/cll.svg";
 import prsonIcon from "../assets/prson.svg";
 import checkIcon from "../assets/checkk.svg";
-import timeIcon from "../assets/time.svg";
+import api from "../api/api";
+import { AuthContext } from "../context/AuthContext";
 import { company } from "../config/company";
+import { invalidateApiCache } from "../utils/apiCache";
+import { loadRazorpayCheckout } from "../utils/loadRazorpay";
+import { formatPaise } from "../utils/money";
 
 function getMonthMatrix(year, month) {
   const firstDay = new Date(year, month, 1).getDay(); // 0-6
@@ -27,15 +32,39 @@ function getMonthMatrix(year, month) {
   }
   return matrix;
 }
+
+const toDateKey = (year, month, day) =>
+  `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
 const BookCounselling = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
+  const { user } = useContext(AuthContext);
   const today = new Date();
 
   const [sessionType, setSessionType] = useState("video");
   const [currentMonth, setCurrentMonth] = useState(today.getMonth());
   const [currentYear, setCurrentYear] = useState(today.getFullYear());
-  const [selectedDate, setSelectedDate] = useState(today);
-  const [selectedTime, setSelectedTime] = useState(null);
+  const [selectedDate, setSelectedDate] = useState(""); // "YYYY-MM-DD"
+  // Price, length and bookable dates, from the server that charges for them.
+  const [info, setInfo] = useState(null);
+  const [infoFailed, setInfoFailed] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [notice, setNotice] = useState(null); // { tone, text }
+  const [done, setDone] = useState(null); // "booked" | "checking"
+
+  useEffect(() => {
+    api
+      .get("/v1/user/counselling/info")
+      .then((res) => setInfo(res.data.data))
+      .catch(() => setInfoFailed(true));
+  }, []);
+
+  const formatDate = (key) =>
+    new Date(`${key}T00:00:00`).toLocaleDateString(
+      i18n.language?.startsWith("gu") ? "gu-IN" : "en-IN",
+      { weekday: "short", day: "numeric", month: "long", year: "numeric" }
+    );
 
   const sessionTypes = [
     {
@@ -58,16 +87,6 @@ const BookCounselling = () => {
     },
   ];
 
-  const timeSlots = [
-    "09:00 AM",
-    "10:00 AM",
-    "11:00 AM",
-    "02:00 PM",
-    "03:00 PM",
-    "04:00 PM",
-    "05:00 PM",
-  ];
-
   const monthMatrix = getMonthMatrix(currentYear, currentMonth);
   const monthLabel = new Date(currentYear, currentMonth).toLocaleString(
     "default",
@@ -78,7 +97,6 @@ const BookCounselling = () => {
   );
 
   const changeMonth = (dir) => {
-    setSelectedTime(null);
     if (dir === "prev") {
       if (currentMonth === 0) {
         setCurrentMonth(11);
@@ -96,23 +114,98 @@ const BookCounselling = () => {
     }
   };
 
-  // Slots earlier than now on today's date cannot be booked (the server
-  // rejects them too), so do not offer them.
-  const isPastSlot = (time) => {
-    const [, hh, mm, ap] = time.match(/(\d+):(\d+)\s*(AM|PM)/i) || [];
-    if (!hh) return false;
-    const slot = new Date(selectedDate);
-    slot.setHours((Number(hh) % 12) + (ap.toUpperCase() === "PM" ? 12 : 0), Number(mm), 0, 0);
-    return slot <= new Date();
+  const isBookable = (key) => info && key >= info.minDate && key <= info.maxDate;
+
+  const verify = async (response) => {
+    try {
+      await api.post("/v1/user/counselling/verify", {
+        razorpay_order_id: response.razorpay_order_id,
+        razorpay_payment_id: response.razorpay_payment_id,
+        razorpay_signature: response.razorpay_signature,
+      });
+      setDone("booked");
+    } catch {
+      // The money has moved; the payment webhook confirms the booking even
+      // when this request fails, so never call it a failure or allow a retry.
+      setDone("checking");
+    }
+    invalidateApiCache("userInit");
+    window.scrollTo({ top: 0 });
   };
 
-  const isPastDate = (day) => {
-    const d = new Date(currentYear, currentMonth, day);
-    d.setHours(0, 0, 0, 0);
-    const t = new Date(today);
-    t.setHours(0, 0, 0, 0);
-    return d < t;
+  const handlePay = async () => {
+    if (submitting || !selectedDate) return;
+    if (!user) {
+      navigate("/login", { state: { from: "/bookcounselling" } });
+      return;
+    }
+    setNotice(null);
+    setSubmitting(true);
+    const stop = (text, tone = "error") => {
+      setNotice({ text, tone });
+      setSubmitting(false);
+    };
+
+    if (!(await loadRazorpayCheckout())) {
+      stop(t("bookCounselling.windowFailed"));
+      return;
+    }
+    let order;
+    try {
+      const res = await api.post("/v1/user/counselling/reserve", {
+        slotDate: selectedDate,
+        sessionType,
+      });
+      order = res.data.data;
+    } catch (err) {
+      const key = {
+        TEST_REQUIRED: "testRequired",
+        ALREADY_BOOKED: "alreadyBooked",
+        DATE_UNAVAILABLE: "dateUnavailable",
+      }[err?.response?.data?.error];
+      stop(t(`bookCounselling.${key || "startFailed"}`));
+      return;
+    }
+
+    new window.Razorpay({
+      key: order.keyId,
+      order_id: order.orderId,
+      amount: order.amount,
+      currency: order.currency,
+      name: company.brandName,
+      description: t("bookCounselling.sessionLength", { minutes: order.durationMinutes }),
+      image: `${window.location.origin}/jumpstart-icon.png`,
+      prefill: { name: user.name, email: user.email, contact: user.mobile },
+      theme: { color: "#188B8B" },
+      handler: verify,
+      modal: {
+        ondismiss: () => stop(t("bookCounselling.paymentCancelled"), "info"),
+      },
+    }).open();
   };
+
+  if (done) {
+    return (
+      <div className="min-h-[70svh] bg-[#fafafa] px-4 py-16">
+        <div role="status" className="max-w-xl mx-auto bg-white border border-slate-200 rounded-xl p-8 text-center">
+          <h1 className="text-3xl font-bold text-[#0F1729]">
+            {t(done === "booked" ? "bookCounselling.bookingSuccessTitle" : "bookCounselling.checkingTitle")}
+          </h1>
+          <p className="!text-base text-[#65758B] mt-3">
+            {t(done === "booked" ? "bookCounselling.bookingSuccessBody" : "bookCounselling.checkingBody", {
+              date: formatDate(selectedDate),
+            })}
+          </p>
+          <Link
+            to="/dashboard"
+            className="inline-block mt-6 rounded-[14px] bg-[#157A7A] px-6 py-3 text-sm font-semibold text-white hover:bg-teal-700"
+          >
+            {t("bookCounselling.goToDashboard")}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-[100svh] bg-[#fafafa] px-4 py-8 md:py-12">
@@ -141,6 +234,7 @@ const BookCounselling = () => {
                 {sessionTypes.map((item) => (
                   <button
                     key={item.id}
+                    disabled={submitting}
                     onClick={() => setSessionType(item.id)}
                     className={`w-full flex items-center gap-4 p-4 rounded-2xl border text-left transition ${
                       sessionType === item.id
@@ -206,27 +300,22 @@ const BookCounselling = () => {
                     week.map((day, di) => {
                       if (!day) return <div key={`${wi}-${di}`} />;
 
-                      const isSelected =
-                        selectedDate.getDate() === day &&
-                        selectedDate.getMonth() === currentMonth &&
-                        selectedDate.getFullYear() === currentYear;
-
-                      const disabled = isPastDate(day);
+                      const key = toDateKey(currentYear, currentMonth, day);
+                      const isSelected = selectedDate === key;
+                      const disabled = submitting || !isBookable(key);
 
                       return (
                         <button
                           key={`${wi}-${di}`}
                           disabled={disabled}
-                          onClick={() =>
-                            setSelectedDate(
-                              new Date(currentYear, currentMonth, day)
-                            )
-                          }
+                          onClick={() => setSelectedDate(key)}
+                          aria-pressed={isSelected}
+                          aria-label={formatDate(key)}
                           className={`h-8 rounded-md transition ${
-                            disabled
-                              ? "text-slate-300 cursor-not-allowed"
-                              : isSelected
+                            isSelected
                               ? "bg-teal-700 text-white"
+                              : disabled
+                              ? "text-slate-300 cursor-not-allowed"
                               : "hover:bg-slate-100 text-slate-700"
                           }`}
                         >
@@ -239,39 +328,6 @@ const BookCounselling = () => {
               </div>
             </div>
 
-            {/* Time Slots */}
-            <div className="bg-white border border-slate-200 rounded-xl p-6">
-              <h3 className="text-2xl text-[#0F1729] font-semibold">
-                {t("bookCounselling.selectTimeSlot")}
-              </h3>
-              <p className="!text-sm text-[#65758B] mb-8 mt-1">
-                {t("bookCounselling.availableSlotsFor", { date: selectedDate.toLocaleDateString() })}
-              </p>
-
-              <div className="flex flex-wrap gap-3">
-                {timeSlots.map((time) => (
-                  <button
-                    key={time}
-                    onClick={() => setSelectedTime(time)}
-                    disabled={isPastSlot(time)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-[14px] border-2 text-sm transition font-inter disabled:cursor-not-allowed disabled:opacity-40 ${
-                      selectedTime === time
-                        ? "bg-teal-700 text-white border-teal-700"
-                        : "border-teal-600 text-teal-700 hover:bg-teal-50"
-                    }`}
-                  >
-                    <img
-                      src={timeIcon}
-                      alt="time"
-                      className={`w-4 h-4 transition ${
-                        selectedTime === time ? "filter brightness-0 invert" : ""
-                      }`}
-                    />
-                    {time}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
 
           {/* Right Summary */}
@@ -283,22 +339,24 @@ const BookCounselling = () => {
             <div className="text-sm space-y-2 mt-2 mb-4 font-inter text-[#0F1729]">
               <div className="flex justify-between">
                 <span>{t("bookCounselling.type")}</span>
-                <span>{sessionType}</span>
+                <span>{sessionTypes.find((s) => s.id === sessionType).title}</span>
               </div>
               <div className="flex justify-between">
                 <span>{t("bookCounselling.date")}</span>
-                <span>{selectedDate.toDateString()}</span>
+                <span>{selectedDate ? formatDate(selectedDate) : t("bookCounselling.notSelected")}</span>
               </div>
               <div className="flex justify-between">
                 <span>{t("bookCounselling.time")}</span>
-                <span>{selectedTime || t("bookCounselling.notSelected")}</span>
+                <span>{t("bookCounselling.timeByEmail")}</span>
               </div>
             </div>
 
             <ul className="space-y-3 text-sm font-inter text-[#0F1729]">
               <li className="flex items-center gap-2">
                 <img src={checkIcon} alt="" className="w-4 h-4" />
-                <span>{t("bookCounselling.feature60Min")}</span>
+                <span>
+                  {info ? t("bookCounselling.sessionLength", { minutes: info.durationMinutes }) : "…"}
+                </span>
               </li>
               <li className="flex items-center gap-2">
                 <img src={checkIcon} alt="" className="w-4 h-4" />
@@ -314,28 +372,13 @@ const BookCounselling = () => {
               </li>
             </ul>
 
-            {/* Counselling fee is GST-INCLUSIVE (₹999 is the amount paid).
-                The GST is back-calculated as already-included so the rows
-                reconcile: base (₹847) + GST (₹152) = ₹999. No 18% is added
-                on top. */}
-            {company.showGstBreakdown ? (
-              <div className="border-y border-[#E1E7EF] mt-4 py-4 text-sm space-y-2 font-inter">
-                <div className="flex justify-between">
-                  <span className="text-sm text-[#65758B]">{t("bookCounselling.sessionFee")}</span>
-                  <span className="text-base text-[#0F1729] font-semibold">₹847</span>
-                </div>
-                <div className="flex justify-between text-slate-500">
-                  <span className="text-sm text-[#65758B]">{t("bookCounselling.gst")}</span>
-                  <span className="text-[#0F1729]">₹152</span>
-                </div>
-              </div>
-            ) : (
-              <div className="border-t border-[#E1E7EF] mt-4" />
-            )}
+            <div className="border-t border-[#E1E7EF] mt-4" />
 
             <div className="flex justify-between mt-4 font-inter">
               <span className="text-base text-[#0F1729] font-semibold">{t("bookCounselling.total")}</span>
-              <span className="text-2xl text-[#157A7A] font-bold">₹999</span>
+              <span className="text-2xl text-[#157A7A] font-bold">
+                {info ? formatPaise(info.fee).replace(/\.00$/, "") : "…"}
+              </span>
             </div>
             <p className="text-xs text-[#65758B] mt-1 font-inter">
               {t(
@@ -345,15 +388,25 @@ const BookCounselling = () => {
               )}
             </p>
 
+            {notice || infoFailed || info?.bookingOpen === false ? (
+              <p
+                role="alert"
+                className={`mt-4 rounded-xl px-4 py-3 !text-sm ${
+                  notice?.tone === "info" ? "bg-slate-100 text-slate-700" : "bg-red-50 text-red-700"
+                }`}
+              >
+                {notice?.text ||
+                  t(infoFailed ? "bookCounselling.loadFailed" : "bookCounselling.closed")}
+              </p>
+            ) : null}
+
             <button
-              disabled={!selectedTime || isPastSlot(selectedTime)}
-              className={`w-full mt-6 font-semibold text-sm  py-3 font-inter rounded-[14px] transition ${
-                selectedTime
-                  ? "bg-[#F59F0A] hover:bg-amber-500 text-[#0F1729]"
-                  : "bg-[#facf84] text-slate-400 cursor-not-allowed"
-              }`}
+              type="button"
+              onClick={handlePay}
+              disabled={!selectedDate || submitting || !info?.bookingOpen}
+              className="w-full mt-6 font-semibold text-sm py-3 font-inter rounded-[14px] transition bg-[#F59F0A] text-[#0F1729] hover:bg-amber-500 disabled:cursor-not-allowed disabled:bg-[#facf84] disabled:text-slate-500"
             >
-              {t("bookCounselling.confirmAndPay")}
+              {t(submitting ? "bookCounselling.booking" : "bookCounselling.confirmAndPay")}
             </button>
 
             <p className="!text-xs text-[#65758B] text-center mt-3">

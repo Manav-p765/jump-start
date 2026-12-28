@@ -26,7 +26,6 @@ let Booking;
 let Coupon;
 let Payment;
 let cfg;
-let confirmBookingPaid;
 let sendEmail;
 
 before(async () => {
@@ -57,7 +56,6 @@ before(async () => {
   ({ default: Booking } = await import("../models/Booking.js"));
   ({ default: Coupon } = await import("../models/Coupon.js"));
   ({ default: Payment } = await import("../models/Payment.js"));
-  ({ confirmBookingPaid } = await import("../services/bookingService.js"));
   ({ sendEmail } = await import("../services/emailService.js"));
   const AssessmentConfig = (await import("../models/AssessmentConfig.js")).default;
   const routes = {
@@ -239,6 +237,16 @@ test("overlapping autosaves all succeed and never un-complete a section", { skip
   await ownPackage(s.id);
   const save = (body) => call("PATCH", "/user/test-progress", { token: s.token, body });
   await save({ sectionId: 1, answers: { "1-0": 3 } });
+  for (let i = 0; i < 15; i += 1) {
+    await User.updateOne({ _id: s.id }, { $set: { "testProgress.completedSectionIds": [] } });
+    await Promise.all([
+      save({ sectionId: 1, answers: { "1-0": 3 }, completedSectionIds: [] }),
+      save({ sectionId: 2, answers: { "1-0": 3 }, completedSectionIds: [1] }),
+      save({ sectionId: 1, answers: { "1-0": 3 }, completedSectionIds: [] }),
+    ]);
+    const { testProgress } = await User.findById(s.id).lean();
+    assert.deepEqual(testProgress.completedSectionIds, [1], `round ${i}`);
+  }
   const results = await Promise.all([
     save({ sectionId: 2, answers: { "1-0": 3 }, completedSectionIds: [1] }),
     save({ sectionId: 1, answers: { "1-0": 3 }, completedSectionIds: [] }),
@@ -308,21 +316,93 @@ test("a paid order is honoured after its package is switched off", { skip }, asy
   assert.ok((await User.findById(s.id).lean()).purchasedPackages.includes(pkg.id));
 });
 
-test("a paid booking gets its slot when the other hold has lapsed", { skip }, async () => {
+test("booking: date only, right price, confirmed once, team sets the time", { skip }, async () => {
+  const { getRazorpayClient } = await import("../config/razorpay.js");
+  const { bookableRange } = await import("../config/counselling.js");
+  const orders = [];
+  getRazorpayClient().orders.create = async (o) => {
+    orders.push(o);
+    return { id: `bo_${orders.length}` };
+  };
+  const { minDate, maxDate } = bookableRange();
+  const info = await call("GET", "/user/counselling/info");
+  assert.deepEqual(info.body.data, {
+    fee: 99900, durationMinutes: 45, bookingOpen: true, minDate, maxDate,
+  });
+
   const s = await signup();
-  const slotStart = new Date(Date.now() + 86400000);
-  const make = (over) =>
-    Booking.create({
-      userId: s.id, slotStart, slotDate: "2030-01-01", slotLabel: "10:00 AM",
-      amount: 100, currency: "INR", durationMinutes: 50, reservedAt: new Date(),
-      reservationExpiresAt: new Date(Date.now() - 1000), ...over,
+  const reserve = (body) =>
+    call("POST", "/user/counselling/reserve", { token: s.token, body: { sessionType: "video", ...body } });
+  assert.equal((await reserve({ slotDate: minDate })).body.error, "TEST_REQUIRED");
+  await User.updateOne(
+    { _id: s.id },
+    { $set: { assessmentReports: [{ packageId: "x", publication: { status: "pending_approval" } }] } }
+  );
+  const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+  for (const slotDate of [today, "2027-02-31", "2099-01-01", "x", { $ne: 1 }, undefined]) {
+    assert.equal((await reserve({ slotDate })).status, 400, String(slotDate));
+  }
+  assert.equal((await reserve({ slotDate: minDate, sessionType: "other" })).status, 400);
+  assert.equal(orders.length, 0);
+
+  const held = await reserve({ slotDate: minDate });
+  assert.equal(held.status, 201, JSON.stringify(held.body));
+  assert.equal(orders[0].amount, 99900);
+  const other = await reserve({ slotDate: minDate });
+  assert.equal(other.status, 201, "an unpaid attempt must not block the date");
+
+  const { orderId } = held.body.data;
+  const sign = (id) => crypto.createHmac("sha256", "test-secret").update(`${orderId}|${id}`).digest("hex");
+  const verify = (sig) =>
+    call("POST", "/user/counselling/verify", {
+      token: s.token,
+      body: { razorpay_order_id: orderId, razorpay_payment_id: "bp_1", razorpay_signature: sig },
     });
-  const mine = await make({ status: "expired", activeSlotKey: null, razorpayOrderId: "o1", receipt: "b1" });
-  await make({ status: "reserved", activeSlotKey: slotStart.toISOString(), razorpayOrderId: "o2", receipt: "b2" });
-  const result = await confirmBookingPaid({ booking: mine, razorpayPaymentId: "p1" });
-  assert.equal(result.ok, true);
-  const dash = await call("GET", "/user/init", { token: s.token });
-  assert.equal(dash.body.data.counselling_sessions, 1);
+  assert.equal((await verify("bad")).status, 400);
+  const before = emails.length;
+  const both = await Promise.all([verify(sign("bp_1")), verify(sign("bp_1"))]);
+  assert.deepEqual(both.map((r) => r.status), [200, 200]);
+  assert.deepEqual(both.map((r) => r.body.data.alreadyBooked).sort(), [false, true]);
+  await until(() => emails.length > before);
+  await new Promise((r) => setTimeout(r, 100));
+  assert.equal(emails.filter((m) => m.subject.includes("booking is confirmed")).length, 1);
+  assert.equal((await reserve({ slotDate: minDate })).body.error, "ALREADY_BOOKED");
+  assert.equal((await call("GET", "/user/init", { token: s.token })).body.data.counselling_sessions, 1);
+
+  const admin = await signup();
+  await User.updateOne({ _id: admin.id }, { $set: { role: "admin" } });
+  const { id } = (await call("GET", "/admin/bookings", { token: admin.token })).body.data.rows.find(
+    (r) => r.email === s.email
+  );
+  const setTime = (token, time, who = id) =>
+    call("PATCH", `/admin/bookings/${who}/time`, { token, body: { time } });
+  assert.equal((await setTime(s.token, "15:00")).status, 403);
+  assert.equal((await setTime(admin.token, "25:00")).status, 400);
+  assert.equal((await setTime(admin.token, "15:00", "nope")).status, 404);
+  const set = await setTime(admin.token, "15:00");
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.equal(set.body.data.emailed, true);
+  assert.equal(set.body.data.row.slotLabel, "03:00 PM");
+  assert.equal(set.body.data.row.state, "upcoming");
+  const stored = await Booking.findById(id).lean();
+  assert.equal(stored.slotStart.toISOString(), `${minDate}T09:30:00.000Z`);
+  assert.match(emails.at(-1).template.variables.MESSAGE, /03:00 PM \(India time\)/);
+});
+
+test("the old placeholder counselling price is replaced; a chosen one is kept", { skip }, async () => {
+  const { default: AssessmentConfig } = await import("../models/AssessmentConfig.js");
+  const col = mongoose.connection.collection("assessmentconfigs");
+  const put = (fee, durationMinutes) =>
+    col.updateOne({}, { $set: { "counselling.fee": fee, "counselling.durationMinutes": durationMinutes } });
+  const read = async () => {
+    const { fee, durationMinutes } = (await AssessmentConfig.getOrCreateDefault()).counselling;
+    return [fee, durationMinutes];
+  };
+  await put(150000, 50);
+  assert.deepEqual(await read(), [99900, 45]);
+  await put(120000, 50);
+  assert.deepEqual(await read(), [120000, 50]);
+  await put(99900, 45);
 });
 
 test("email is retried after a temporary failure", { skip }, async () => {
@@ -505,7 +585,7 @@ test("webhook asks for a retry only when the database is unavailable", { skip },
   }
 });
 
-test("admin bookings: paid rows only, unresolved ones first", { skip }, async () => {
+test("admin bookings: paid rows only, ones without a time first", { skip }, async () => {
   const s = await signup();
   assert.equal((await call("GET", "/admin/bookings", { token: s.token })).status, 403);
   const admin = await signup();
@@ -515,9 +595,9 @@ test("admin bookings: paid rows only, unresolved ones first", { skip }, async ()
     Booking.create({
       userId: s.id, slotStart: new Date(Date.now() + i * 86400000), slotDate: "2030-01-01",
       slotLabel: "10:00 AM", amount: 150000, durationMinutes: 50,
-      reservationExpiresAt: new Date(), razorpayOrderId: `bk_${i}`, ...over,
+      razorpayOrderId: `bk_${i}`, ...over,
     });
-  await make(1, { status: "expired", razorpayPaymentId: "pp1", conflictedAt: new Date() });
+  await make(1, { status: "booked", razorpayPaymentId: "pp1", slotLabel: "" });
   await make(2, { status: "booked", razorpayPaymentId: "pp2" });
   await make(-3, { status: "booked", razorpayPaymentId: "pp3" });
   await make(4, { status: "cancelled", razorpayPaymentId: "pp4", refundStatus: "processed", refundAmount: 150000 });
@@ -525,11 +605,11 @@ test("admin bookings: paid rows only, unresolved ones first", { skip }, async ()
   const res = await call("GET", "/admin/bookings", { token: admin.token });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   const rows = res.body.data.rows;
-  assert.deepEqual(rows.map((r) => r.state), ["needs_action", "cancelled", "upcoming", "past"]);
+  assert.deepEqual(rows.map((r) => r.state), ["needs_time", "cancelled", "upcoming", "past"]);
   assert.equal(rows[0].email, s.email);
   assert.match(rows[1].refundedLabel, /1,500/);
   const notes = await call("GET", "/admin/notifications", { token: admin.token });
-  assert.ok(notes.body.data.items.some((x) => x.title === "Booking Needs Action"));
+  assert.ok(notes.body.data.items.some((x) => x.message.endsWith("Set a time.")));
   const dash = await call("GET", "/admin/dashboard", { token: admin.token });
   assert.equal(dash.status, 200);
 });

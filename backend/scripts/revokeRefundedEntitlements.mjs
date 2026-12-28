@@ -9,7 +9,7 @@
 //   Payment  revokePackageEntitlement: the purchaseHistory entry is marked
 //            "refunded" (kept, not deleted) and the package leaves
 //            purchasedPackages unless another paid purchase of it remains.
-//   Booking  cancelBookingForRefund: status "cancelled", slot freed.
+//   Booking  cancelBookingForRefund: status "cancelled".
 //
 // Partial and pending refunds are listed as skipped and left alone.
 //
